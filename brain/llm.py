@@ -12,11 +12,14 @@ log = logging.getLogger("avalon.llm")
 URL = os.environ.get("AI_BUILDER_URL", "https://space.ai-builders.com/backend") + "/v1/chat/completions"
 
 # Voices are dealt to bot seats at random, independent of role, so a writing style never hints at a side.
-VOICES = ["deepseek", "gpt-6", "grok-4-fast", "gpt-5"]  # gemini-3.8-flash and grok-4.7 take 5-10 s a line
-READER = "deepseek"
+# deepseek and grok-4-fast are quicker but misquote the vote record. On three hard moments from a real game they were wrong
+# in about half of their lines, against 2 of 72 for these two. gemini-3.8-flash and grok-4.7 take 5-10 s a line.
+# Run eval/fact_check.py before adding a voice.
+VOICES = ["gpt-6", "gpt-5"]
+READER = "gpt-6"  # deepseek believed a false claim about the record; this one holds it against whoever made it
 PLANNER = "gpt-6"
 ASSASSIN = "gpt-6"
-BACKUP = "deepseek"
+BACKUP = {"gpt-6": "gpt-5"}  # for anything else, gpt-6
 SLOW_THINKERS = {"gpt-5", "gpt-6", "kimi-k3"}  # told to think less; grok-4-fast is quicker when not asked
 
 
@@ -58,7 +61,7 @@ class LLM:
         """Try the chosen model, then the backup once. meter: per-game dict that counts calls and misses."""
         if not self.on:
             return None
-        for m in dict.fromkeys([model, BACKUP]):
+        for m in (model, BACKUP.get(model, "gpt-6")):
             if not self._allow(meter):
                 break
             out = await self._once(job, m, system, user, effort, wait)

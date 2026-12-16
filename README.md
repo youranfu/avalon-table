@@ -44,6 +44,7 @@ Tables live in one process, so run a single worker.
 .venv/bin/python -m pytest                              # rules, secrecy, bots, full games
 .venv/bin/python eval/simulate.py test 7                # how crackable are the bots at 7 seats?
 .venv/bin/python eval/llm_games.py 5 --show             # a full game with real talk (spends credit)
+.venv/bin/python eval/fact_check.py data/games.jsonl    # do bots misquote the vote record? (spends credit)
 .venv/bin/python tests/browser_game.py 7 http://localhost:8100   # two real browser windows play a game
 ```
 

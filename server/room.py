@@ -264,9 +264,8 @@ class Room:
         return time.time() + self.speed * min(9., .8 + .2 * len(text.split()))
 
     def responders(self, msg):
-        g, rng, text = self.game, self.mind.rng, msg["text"].lower()
-        named = [s for s in self.bots if re.search(rf"\b{re.escape(g.seats[s].name.lower())}\b", text)
-                 or re.search(rf"(?:#|seat |player )?\b{s + 1}\b", text)]
+        g, rng, text = self.game, self.mind.rng, msg["text"]
+        named = [s for s in talk.mentioned(text, [x.name for x in g.seats]) if s in self.bots]
         if named:
             return named[:2]
         if rng.random() < (.9 if "?" in text else .5):
@@ -436,8 +435,8 @@ class Room:
         votes = sum(p ** .8 for p in self.hunch.values()) + 1.5 * self.hunch[g.dagger]
         for c in self.chat[-12:]:  # a human partner's suggestion counts
             if c["human"] and c["seat"] in partners:
-                for i in range(g.n):
-                    if not g.is_evil(i) and g.seats[i].name.lower() in c["text"].lower():
+                for i in talk.mentioned(c["text"], [x.name for x in g.seats]):
+                    if not g.is_evil(i):
                         votes[i] += .5
         await self.wait(3)
         g.shoot(g.dagger, int(np.argmax(votes)))

@@ -138,7 +138,14 @@ $("#dialog").onclick = e => { if (e.target === e.currentTarget || "close" in e.t
 
 // ---------- the game ----------
 const G = () => S.game;
-const nm = i => esc(G().seats[i].name);
+const num = i => `<span class="num">${i + 1}</span>`;
+const nm = i => num(i) + esc(G().seats[i].name);
+// puts the seat number in front of every player named in a line of text
+function numbered(text) {
+  const at = new Map(G().seats.map((s, i) => [esc(s.name), i]));
+  const any = [...at.keys()].sort((a, b) => b.length - a.length).map(x => x.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&")).join("|");
+  return esc(text).replace(new RegExp(`(?<![\\p{L}\\p{N}&])(?:${any})(?![\\p{L}\\p{N}])`, "gu"), x => num(at.get(x)) + x);
+}
 const list = a => a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a.at(-1);
 
 function draw() {
@@ -191,12 +198,12 @@ function drawSeats() {
   const team = flash ? last.team : g.phase === "result" ? g.quests.at(-1).team : g.team;
   el.innerHTML = g.seats.map((s, i) => {
     const lead = i === (flash ? last.leader : g.leader) && !["result", "lady", "assassin", "over"].includes(g.phase);
-    const sub = g.phase === "over" ? ROLES[s.role][0].split(" ")[0] : [i === g.me && "You", lead && "Leader", g.lady?.holder === i && "Lady"].filter(Boolean).join(" · ") || "Seat " + (i + 1);
+    const sub = g.phase === "over" ? ROLES[s.role][0].split(" ")[0] : [i === g.me && "You", lead && "Leader", g.lady?.holder === i && "Lady"].filter(Boolean).join(" · ") || "&nbsp;";
     const marks = flash ? `<i class="${last.votes[i] ? "yes" : "no"}">${last.votes[i] ? "Yes" : "No"}</i>`
       : g.phase === "over" && g.shot === i ? `<i class="no">Named</i>` : S.ready.includes(i) && g.phase !== "over" ? "<i>Ready</i>" : "";
     const cls = [team.includes(i) && !picking && "team", pick.has(i) && "picked", picking && can.includes(i) && !pick.has(i) && "can", s.evil && "evil"].filter(Boolean).join(" ");
     return `<button class="seat ${cls}" data-i="${i}" ${picking && !can.includes(i) ? "disabled" : ""} ${picking ? `aria-pressed="${pick.has(i)}"` : ""}>
-      <b>${esc(s.name)}</b><span>${sub}</span>${marks ? `<div class="mark">${marks}</div>` : ""}</button>`;
+      <b>${nm(i)}</b><span>${sub}</span>${marks ? `<div class="mark">${marks}</div>` : ""}</button>`;
   }).join("");
 }
 $("#seats").onclick = e => {
@@ -221,8 +228,8 @@ function drawChat() {
   chatKey = key; chatCount = c.length;
   el.innerHTML = c.map((m, i) => {
     const f = i >= c.length - fresh ? " fresh" : "";
-    if (m.seat == null) return `<p class="line event${f}">${esc(m.text)}</p>`;
-    return `<p class="line${m.seat === S.me ? " mine" : ""}${f}"><b>${esc(m.who)}</b>${esc(m.text)}</p>`;
+    if (m.seat == null) return `<p class="line event${f}">${numbered(m.text)}</p>`;
+    return `<p class="line${m.seat === S.me ? " mine" : ""}${f}"><b>${nm(m.seat)}</b>${numbered(m.text)}</p>`;
   }).join("");
   if (near || c.at(-1)?.seat === S.me) el.scrollTop = el.scrollHeight; else $("#latest").hidden = false;
 }
@@ -231,7 +238,7 @@ $("#chat").onscroll = e => { const el = e.target; if (el.scrollHeight - el.scrol
 
 function drawTyping() {
   const t = S.typing;
-  $("#typing").textContent = t == null ? "" : t === "all" ? "The table is thinking it over…" : `${G().seats[t].name} is typing…`;
+  $("#typing").innerHTML = t == null ? "" : t === "all" ? "The table is thinking it over…" : `${nm(t)} is typing…`;
 }
 
 function waitingFor() {
@@ -320,7 +327,7 @@ $("#say").onsubmit = async e => {
 function record() {
   const g = G();
   if (!g.proposals.length) return `<p class="note">No votes yet.</p>`;
-  return `<div class="scroll"><table class="votes"><tr><th>Quest</th>${g.seats.map(s => `<th class="name">${esc(s.name)}</th>`).join("")}</tr>${g.proposals.map((p, k) => {
+  return `<div class="scroll"><table class="votes"><tr><th>Quest</th>${g.seats.map(s => `<th class="name">${esc(s.name)}</th>`).join("")}</tr><tr><th></th>${g.seats.map((s, i) => `<th>${num(i)}</th>`).join("")}</tr>${g.proposals.map((p, k) => {
     const first = p.quest !== g.proposals[k - 1]?.quest, r = p.passed && g.quests[p.quest];
     return `<tr class="${first ? "gap" : ""}"><th>${p.quest + 1}${r ? (r.success ? ' <span class="fine">✓</span>' : ` <span class="bad">✕${r.fails > 1 ? r.fails : ""}</span>`) : ""}</th>${p.votes.map((v, i) =>
       `<td><span class="v ${v ? "yes" : "no"} ${p.team.includes(i) ? "in" : ""} ${p.leader === i ? "led" : ""}" aria-label="${v ? "approved" : "rejected"}${p.team.includes(i) ? ", on the team" : ""}${p.leader === i ? ", leader" : ""}">${v ? "✓" : "✕"}</span></td>`).join("")}</tr>`;
@@ -360,9 +367,9 @@ function drawReveal() {
   el.innerHTML = `<h2 class="${g.winner === "evil" ? "bad" : "fine"}">${g.winner === "evil" ? "Evil" : "Good"} wins</h2>
     <p>${esc(g.reason)}. You were ${ROLES[g.role][0]}, so you ${won ? "won" : "lost"}.</p>
     ${r.guesses.map(x => `<p>${nm(x.seat)} guessed evil after quest 3: ${x.right} of ${x.of} right.</p>`).join("")}
-    ${r.moments.length ? `<h3>What you may have missed</h3><ul>${r.moments.map(m => `<li>Quest ${m.quest + 1}: <b>${nm(m.seat)}</b> (${ROLES[g.seats[m.seat].role][0]}) ${esc(m.text)}.</li>`).join("")}</ul>` : ""}
+    ${r.moments.length ? `<h3>What you may have missed</h3><ul>${r.moments.map(m => `<li>Quest ${m.quest + 1}: <b>${nm(m.seat)}</b> (${ROLES[g.seats[m.seat].role][0]}) ${numbered(m.text)}.</li>`).join("")}</ul>` : ""}
     <h3>What the bots were up to</h3>
-    ${bots.map(i => `<details><summary>${nm(i)}, ${ROLES[g.seats[i].role][0]}</summary>${r.plans.filter(p => p.seat === i).map(p => `<p>Quest ${p.quest + 1}: ${esc(p.why)}</p>`).join("")}</details>`).join("")}
+    ${bots.map(i => `<details><summary>${nm(i)}, ${ROLES[g.seats[i].role][0]}</summary>${r.plans.filter(p => p.seat === i).map(p => `<p>Quest ${p.quest + 1}: ${numbered(p.why)}</p>`).join("")}</details>`).join("")}
     <h3>Did a bot give itself away?</h3>
     ${S.remarked ? `<p class="note">Noted. Thanks.</p>` : `<form id="remark"><input name="text" maxlength="300" placeholder="Who, and what tipped you off" aria-label="Who gave themselves away, and how"><button>Save</button></form>`}`;
   const f = $("#remark");

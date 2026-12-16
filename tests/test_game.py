@@ -314,3 +314,30 @@ def test_two_humans_play_to_the_end(n):
             await asyncio.wait_for(drive(r, toks), 120)
             assert r.game.phase == "over", r.game.phase
     asyncio.run(go())
+
+
+NAMES = ["Ingrid", "Cyrus", "Juniper", "Kofi", "Pearl", "Felix", "Wren", "Noor", "Otis", "Magnus"]
+
+
+@pytest.mark.parametrize("text,seats", [
+    ("3 is lying", [3]), ("I don't trust 5 and 6", [5, 6]), ("why 6 over 3?", [6, 3]), ("#4, why?", [4]), ("2,4,5", [2, 4, 5]),
+    ("10 and 1 are evil", [10, 1]), ("Kofi and 2", [4, 2]), ("3's vote was odd", [3]), ("6 votes no every time", [6]),
+    ("3 and 4 failed quest 1", [3, 4]), ("How about the original 3 plus Cyrus?", [2]), ("quest 2 had 1 fail, so 4 or 5", [4, 5]),
+    ("Look at mission 2 and 3--someone hid", []), ("the same 3-ppl team plus myself", []), ("it was 4-2", []),
+    ("we got 3 votes", []), ("need 2 more wins", []), ("my 2 cents", []),
+])
+def test_seat_numbers_in_chat(text, seats):
+    """People can type a seat number for a name, and numbers that count something are left alone."""
+    assert [i + 1 for i in talk.mentioned(text, NAMES)] == seats
+
+
+def test_every_prompt_explains_seat_numbers():
+    g = deal(5)
+    _, user = talk.speaker_prompt(g, 0, PERSONAS[0], [], "speak", [], [], None)
+    assert "seat #3" in user
+
+
+def test_backup_voice_is_a_careful_one():
+    """A failed call must not fall back to a model that misquotes the record."""
+    from brain import llm
+    assert {llm.BACKUP.get(m, "gpt-6") for m in [*llm.VOICES, llm.READER, llm.PLANNER]} <= set(llm.VOICES)
