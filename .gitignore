@@ -1,0 +1,14 @@
+.env
+.env.*
+data/
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.DS_Store
+
+# private planning notes
+project.md
+design.md
+design_review.md
+eval/prototype/

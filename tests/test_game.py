@@ -1,0 +1,316 @@
+import asyncio
+import itertools
+import random
+
+import numpy as np
+import pytest
+
+from brain import talk
+from brain.llm import LLM
+from brain.mind import Mind, worlds, G, M
+from brain.plans import PERSONAS, draw_plan
+from server.game import EVIL, ROLE_SETS, Game, RuleError, Seat
+from server.room import Room
+
+
+def deal(n, lady=False, seed=1):
+    return Game.deal([Seat(f"P{i}", human=i < 2) for i in range(n)], lady, random.Random(seed))
+
+
+@pytest.mark.parametrize("n,evil", [(5, 2), (6, 2), (7, 3), (8, 3), (9, 3), (10, 4)])
+def test_sides_and_worlds(n, evil):
+    g = deal(n)
+    assert sum(s.role in EVIL for s in g.seats) == evil and len(ROLE_SETS[n]) == n
+    assert g.is_evil(g.dagger)
+    w = worlds(n)
+    assert (w.evil.sum(1) == evil).all() and len(np.unique(w.role, axis=0)) == len(w.role)
+    assert Mind([s.role for s in g.seats]).mask[0].any()
+
+
+def run_random(n, lady, seed):
+    """Random legal play; checks that the rules always reach an ending."""
+    rng, g = random.Random(seed), deal(n, lady, seed)
+    for _ in range(400):
+        if g.phase == "over":
+            break
+        for me in range(n):
+            check_secrets(g, me)
+        if g.phase == "team":
+            g.float_team(g.leader, rng.sample(range(n), g.size))
+        elif g.phase == "talk":
+            g.open_vote()
+        elif g.phase == "vote":
+            for i in range(n):
+                g.vote(i, rng.random() < .6)
+            g.count_votes()
+        elif g.phase == "quest":
+            for i in g.team:
+                g.play(i, g.is_evil(i) and rng.random() < .5)
+            g.count_cards()
+        elif g.phase == "result":
+            g.after_result()
+        elif g.phase == "lady":
+            g.look(g.lady_holder, rng.choice(g.lady_options()))
+            for me in range(n):
+                check_secrets(g, me)
+            g.announce(g.lady_holder, rng.choice(["good", "evil", "nothing"]))
+        elif g.phase == "assassin":
+            g.shoot(g.dagger, rng.choice([i for i in range(n) if not g.is_evil(i)]))
+    assert g.phase == "over" and g.winner in ("good", "evil")
+    return g
+
+
+def check_secrets(g, me):
+    """A view may hold my own role, and only the knowledge my role grants."""
+    v, role = g.view(me), g.seats[me].role
+    if g.phase == "over":
+        return
+    for i, s in enumerate(v["seats"]):
+        assert s["role"] == (role if i == me else None)
+        assert s["evil"] is None or g.phase == "assassin"
+    checked = {e["target"] for e in g.lady_log if e["holder"] == me}
+    for i, label in v["knows"].items():
+        if role == "percival" and g.seats[i].role in ("merlin", "morgana"):
+            settled = any(g.seats[t].role in ("merlin", "morgana") for t in checked)
+            assert label == (g.seats[i].role if settled else "merlin?")
+            continue
+        if i in checked:
+            assert label == ("evil" if g.is_evil(i) else "good")
+        elif role == "merlin":
+            assert label == "evil" and g.is_evil(i) and g.seats[i].role != "mordred"
+        elif role == "percival":
+            assert label == "merlin?" and g.seats[i].role in ("merlin", "morgana")
+        else:
+            assert role in EVIL and label == "evil" and g.is_evil(i)
+    assert all("cards" not in q for q in v["quests"])
+    if v["dagger"] is not None:
+        assert role in EVIL or g.phase == "assassin"
+    if v["lady"] and v["lady"]["peek"]:
+        assert g.lady_log[-1]["holder"] == me
+    if v["lady"]:
+        assert all("truth" not in e for e in v["lady"]["log"])
+
+
+@pytest.mark.parametrize("n,lady", list(itertools.product(range(5, 11), (False, True))))
+def test_random_games_finish(n, lady):
+    for seed in range(60):
+        run_random(n, lady, seed)
+
+
+def test_rules_are_enforced():
+    g = deal(5)
+    with pytest.raises(RuleError):
+        g.float_team((g.leader + 1) % 5, [0, 1])
+    with pytest.raises(RuleError):
+        g.float_team(g.leader, [0, 1, 2])
+    with pytest.raises(RuleError):
+        g.float_team(g.leader, [0, 0])
+    g.float_team(g.leader, [0, 1])
+    g.open_vote()
+    g.vote(0, True)
+    with pytest.raises(RuleError):
+        g.vote(0, False)
+    for i in range(1, 5):
+        g.vote(i, True)
+    g.count_votes()
+    good = next((i for i in g.team if not g.is_evil(i)), None)
+    if good is not None:
+        with pytest.raises(RuleError):
+            g.play(good, True)
+
+
+def test_five_rejections_and_two_fail_quest():
+    g = deal(7)
+    for _ in range(5):
+        g.float_team(g.leader, list(range(g.size)))
+        g.open_vote()
+        for i in range(7):
+            g.vote(i, False)
+        g.count_votes()
+    assert g.winner == "evil"
+    g = deal(7)
+    g.quests = [dict(team=[0, 1], fails=0, success=True, cards={})] * 2 + [dict(team=[0, 1, 2], fails=1, success=False, cards={})]
+    evil = [i for i in range(7) if g.is_evil(i)]
+    for count, ok in ((1, True), (2, False)):
+        g.phase, g.team, g.cards, g.quests = "quest", (evil + [i for i in range(7) if i not in evil])[:4], {}, g.quests[:3]
+        for i in g.team:
+            g.play(i, i in evil[:count])
+        assert g.count_cards() is ok
+
+
+def test_bot_overrides():
+    g = deal(5)
+    m = Mind([s.role for s in g.seats], rng=np.random.default_rng(0))
+    evil = [i for i in range(5) if g.is_evil(i)]
+    good = [i for i in range(5) if not g.is_evil(i)]
+    m.fa = 2
+    assert all(m.card(evil[0], [evil[0], good[0]]) for _ in range(50))      # takes the winning Fail
+    assert not any(m.card(good[0], [evil[0], good[0]]) for _ in range(50))  # good never fails
+    m.rej = 4
+    assert all(m.vote(i, [evil[0], good[0]]) for i in range(5))             # fifth proposal always goes
+    g7 = deal(7)
+    m7 = Mind([s.role for s in g7.seats], rng=np.random.default_rng(0))
+    m7.su, m7.fa = 1, 2
+    e7, d7 = [i for i in range(7) if g7.is_evil(i)], [i for i in range(7) if not g7.is_evil(i)]
+    lone = np.mean([m7.card(e7[0], [e7[0]] + d7[:3]) for _ in range(500)])
+    assert .03 < lone < .25                       # can't sink a two-Fail quest, but sometimes a red herring
+    assert m7.card(e7[0], e7[:2] + d7[:2])
+
+
+def test_dice_not_rules():
+    """The same evil seat in the same spot does different things."""
+    g = deal(5)
+    evil = [i for i in range(5) if g.is_evil(i)]
+    good = [i for i in range(5) if not g.is_evil(i)]
+    m = Mind([s.role for s in g.seats], rng=np.random.default_rng(3))
+
+    def rate(move):
+        out = []
+        for _ in range(600):
+            m.plan[evil[0]] = draw_plan(m.rng, True)
+            out.append(move())
+        return np.mean(out)
+    assert .05 < rate(lambda: m.card(evil[0], [evil[0], good[0]])) < .95
+    assert .1 < rate(lambda: m.vote(evil[0], [evil[1], good[0]])) < .95
+    m.leader = evil[0]
+    assert .6 < rate(lambda: m.vote(evil[0], [evil[0], good[0]])) < .99  # leans towards their own team, not a rule
+
+
+def test_whims_are_even_and_short():
+    """Both sides act on whims equally often, and a whim never outlives its quest (plans are redrawn each quest)."""
+    rng = np.random.default_rng(1)
+    rate = [np.mean([draw_plan(rng, side)["whim"] is not None for _ in range(8000)]) for side in (True, False)]
+    assert abs(rate[0] - rate[1]) < .025 and all(.1 < r < .2 for r in rate)
+
+
+def test_speaker_never_learns_role():
+    """Same public facts and same inputs give the same prompt whatever the bot's role is."""
+    g = deal(7, lady=True)
+    chat = [dict(who="P0", text="hello", seat=0, human=True)]
+    prompts = set()
+    for role in ("merlin", "morgana", "mordred", "assassin", "loyal", "percival"):
+        g.seats[4].role = role
+        prompts.add(talk.speaker_prompt(g, 4, PERSONAS[0], chat, "speak", ["P1 (#2): you suspect them"], [], None))
+    assert len(prompts) == 1
+    assert not any(w in next(iter(prompts))[1].lower() for w in ("morgana", "mordred", "assassin", "minion"))
+
+
+def test_cover_belief_blames_partner():
+    """After a two-person quest with one Fail, the saboteur's cover story is certain the partner did it."""
+    g = deal(5)
+    evil = [i for i in range(5) if g.is_evil(i)]
+    good = [i for i in range(5) if not g.is_evil(i)]
+    m = Mind([s.role for s in g.seats])
+    m.note_quest([evil[0], good[0]], 1)
+    assert m.suspicion(evil[0])[good[0]] > .99
+    assert m.caught(evil[0]) is False
+    m2 = Mind([s.role for s in g.seats])
+    m2.note_quest(evil, 2)
+    assert m2.caught(evil[0])
+
+
+def test_talk_moves_a_bot():
+    g = deal(5, seed=4)
+    loyal = next(i for i in range(5) if g.seats[i].role == "loyal")
+    other = [i for i in range(5) if i != loyal]
+    m = Mind([s.role for s in g.seats])
+    before = m.suspicion(loyal)[other[0]]
+    z0 = m.approve_logit(loyal, other[:2])
+    m.hear(loyal, [2 if i == other[0] else 0 for i in range(5)])
+    assert m.suspicion(loyal)[other[0]] > before + .05
+    assert m.approve_logit(loyal, other[:2]) < z0
+    assert m.vote_logit(loyal, other[:2]) < z0 - 1        # a fair case against someone on the team costs it the vote
+    assert m.vote_logit(loyal, other[1:3]) > m.vote_logit(loyal, other[:2])
+    m.note_votes(other[:2], [False] * 5)
+    assert not m.pull.any()                               # and it fades once the vote is over
+
+
+@pytest.mark.parametrize("n", range(5, 11))
+def test_bot_tables_play_to_the_end(n):
+    """Full games through the real room code, without an LLM."""
+    async def go():
+        r = Room("TEST", LLM(token=""), dict(n=n, lady=n >= 7), speed=0)
+        r.save = r.write_log = lambda: None
+        r.start()
+        await asyncio.wait_for(r.task, 120)
+        assert r.game.phase == "over" and r.game.winner
+        assert r.reveal()["plans"]
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("n", (5, 10))
+def test_one_human_is_enough(n):
+    async def go():
+        r = Room("SOLO", LLM(token=""), dict(n=n, lady=True), speed=0)
+        r.save = r.write_log = lambda: None
+        tok = r.join("Ann")
+        r.start()
+        await asyncio.wait_for(drive(r, [tok]), 60)
+        assert r.game.phase == "over" and r.view(tok)["reveal"]["plans"]
+    asyncio.run(go())
+
+
+def test_save_and_resume(tmp_path, monkeypatch):
+    import server.room as room
+    monkeypatch.setattr(room, "DATA", tmp_path)
+
+    async def go():
+        llm = LLM(token="")
+        r = Room("SAVE", llm, dict(n=6, lady=False), speed=0)
+        t1, t2 = r.join("Ann"), r.join("Bo")
+        r.start()
+        for _ in range(60):
+            await asyncio.sleep(.02)
+            if r.game.phase in ("talk", "vote") or r.seat_of(t1) == r.game.leader or r.seat_of(t2) == r.game.leader:
+                break
+        r.save()
+        r.task.cancel()
+        r2 = Room.restore(tmp_path / "rooms" / "SAVE.pkl", llm, speed=0)
+        assert r2.game.phase == r.game.phase and r2.seat_of(t1) == r.seat_of(t1)
+        r2.launch()
+        await drive(r2, [t1, t2])
+        assert r2.game.phase == "over"
+    asyncio.run(go())
+
+
+async def drive(r, tokens, limit=6000):
+    """Two simulated humans who tap sensible buttons."""
+    rng = random.Random(5)
+    for _ in range(limit):
+        g = r.game
+        if g.phase == "over":
+            return
+        for t in tokens:
+            me, v = r.seat_of(t), r.view(t)["game"]
+            try:
+                if v["phase"] == "team" and g.leader == me:
+                    r.act(t, "team", dict(team=rng.sample(range(g.n), g.size)))
+                elif v["phase"] in ("talk", "result", "assassin") and me not in r.ready and not (v["phase"] == "assassin" and g.dagger == me):
+                    r.act(t, "ready", {})
+                elif v["phase"] == "vote" and not v["voted"]:
+                    r.act(t, "vote", dict(approve=rng.random() < .7))
+                elif v["phase"] == "quest" and me in v["team"] and not v["played"]:
+                    r.act(t, "card", dict(fail=False))
+                elif v["phase"] == "lady" and g.lady_holder == me:
+                    if v["lady"]["peek"]:
+                        r.act(t, "announce", dict(said=rng.choice(["good", "evil", "nothing"])))
+                    else:
+                        r.act(t, "look", dict(target=rng.choice(v["lady"]["options"])))
+                elif v["phase"] == "assassin" and g.dagger == me:
+                    r.act(t, "shoot", dict(target=rng.choice([i for i in range(g.n) if not g.is_evil(i)])))
+            except RuleError:
+                pass
+        await asyncio.sleep(.004)
+
+
+@pytest.mark.parametrize("n", range(5, 11))
+def test_two_humans_play_to_the_end(n):
+    async def go():
+        for k in range(4 if n < 9 else 1):
+            r = Room("HUMN", LLM(token=""), dict(n=n, lady=n >= 7 or k % 2 == 1), speed=0)
+            r.save = r.write_log = lambda: None
+            toks = [r.join("Ann"), r.join("Bo")]
+            r.start()
+            await asyncio.wait_for(drive(r, toks), 120)
+            assert r.game.phase == "over", r.game.phase
+    asyncio.run(go())

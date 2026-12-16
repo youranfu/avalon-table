@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#e6edec" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1c20" media="(prefers-color-scheme: dark)">
+<title>Avalon</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%231d6a85'/><path d='M16 5v17M11 18h10M16 22v5' stroke='%23fff' stroke-width='2.6' stroke-linecap='round'/></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<main id="home" class="sheet" hidden>
+  <h1>Avalon</h1>
+  <p class="lede">A table for you, your friends, and some untrustworthy company.</p>
+  <form id="enter">
+    <label>Your name <input name="name" maxlength="14" autocomplete="nickname" required></label>
+    <div id="pick-mode" class="segments" role="tablist">
+      <button type="button" data-mode="open" role="tab">New table</button>
+      <button type="button" data-mode="join" role="tab">Join a table</button>
+    </div>
+    <div data-for="join"><label>Table code <input name="code" maxlength="5" autocapitalize="characters" autocomplete="off" spellcheck="false"></label></div>
+    <div data-for="open"><label id="pass-row" hidden>Passphrase <input name="passphrase" type="password" autocomplete="off"></label></div>
+    <button class="main" type="submit"></button>
+  </form>
+</main>
+
+<main id="lobby" class="sheet" hidden></main>
+
+<main id="game" hidden>
+  <header id="board">
+    <div id="track"></div>
+    <div id="seats"></div>
+    <div id="record" class="wide-only"></div>
+  </header>
+  <section id="talk">
+    <div id="tabs" class="segments" hidden>
+      <button data-tab="reveal">What really happened</button>
+      <button data-tab="chat">Table talk</button>
+    </div>
+    <div id="chat" role="log" aria-live="polite"></div>
+    <div id="reveal" hidden></div>
+    <button id="latest" hidden>New messages</button>
+    <div id="typing"></div>
+    <div id="dock"></div>
+    <form id="say">
+      <button type="button" id="role" aria-label="Hold to see your role">Hold for role</button>
+      <input name="text" maxlength="400" placeholder="Say something" autocomplete="off" enterkeyhint="send" aria-label="Say something to the table">
+      <button type="submit" aria-label="Send">Send</button>
+    </form>
+  </section>
+  <aside id="secret" hidden></aside>
+</main>
+
+<dialog id="dialog"><div></div><button class="plain" data-close>Close</button></dialog>
+<div id="toast" role="status" hidden></div>
+<div id="offline" role="status" hidden>Reconnecting…</div>
+<script src="app.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,55 @@
+# Avalon, with bots that bluff
+
+Play *The Resistance: Avalon* in the browser with 5 to 10 players. People take some of the seats and AI bots take the
+rest. Roles: Merlin, Percival, Morgana, Mordred, Assassin, loyal servants, and a Minion at 10 players, with an optional
+Lady of the Lake. With 5 or 6 players, Morgana or Mordred doubles as the Assassin.
+
+## How the bots think
+
+**Math supplies the odds, dice choose, and a language model supplies the words.**
+
+Language models playing alone are easy to crack: they back their evil partners and always play Fail. So the model never
+makes a move here. Each bot:
+
+1. Tracks the probability of every possible role assignment from votes, teams and quest results (`brain/mind.py`).
+2. Weighs each move by what it gains and what it gives away. Evil avoids looking evil, and Merlin avoids looking like
+   Merlin.
+3. Draws a secret plan by dice each quest (`brain/plans.py`). Now and then it acts on a *whim*, against its own
+   judgement. Good and evil do this equally often, so odd play proves nothing.
+4. Rolls for the final choice, so the same spot can play out differently.
+
+The model writes table talk, judges how persuasive others were, and helps hunt for Merlin (`brain/talk.py`). The model
+that writes a bot's lines is never told the bot's role, so it can't let it slip.
+
+## Run it
+
+```
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python -m uvicorn server.app:app --host 0.0.0.0 --port 8100 --no-access-log
+```
+
+On a Mac, double-click `play.command`. Other devices on the same Wi-Fi scan the code shown on the page.
+
+| Setting | What it does |
+|---|---|
+| `AI_BUILDER_TOKEN` | Key for the AI Builders API, which powers the talk. Without it, bots use stock lines. Put it in `.env`. |
+| `ROOM_PASS` | Passphrase needed to open a table. Set this on any public deployment, since each game spends API credit. |
+
+Tables live in one process, so run a single worker.
+
+## Check it
+
+```
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest                              # rules, secrecy, bots, full games
+.venv/bin/python eval/simulate.py test 7                # how crackable are the bots at 7 seats?
+.venv/bin/python eval/llm_games.py 5 --show             # a full game with real talk (spends credit)
+.venv/bin/python tests/browser_game.py 7 http://localhost:8100   # two real browser windows play a game
+```
+
+## Credits
+
+Design ideas came from [Felix471/avalon-ai](https://github.com/Felix471/avalon-ai) and
+[Razdva122/avalon](https://github.com/Razdva122/avalon) (both MIT). No code or art was copied. Fonts are Alegreya and
+Alegreya Sans (SIL Open Font License). *The Resistance: Avalon* is a game by Don Eskridge, published by Indie Boards &
+Cards. This is an unofficial fan project.
