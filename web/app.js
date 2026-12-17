@@ -360,6 +360,34 @@ document.addEventListener("keydown", e => { const b = holder(e.target); if (b &&
 document.addEventListener("keyup", hideSecret);
 
 // ---------- afterwards ----------
+// The server wipes its own copy when it restarts, so a game worth keeping has to be saved here.
+async function saveLog() {
+  let blob;
+  try {
+    const r = await fetch("/api/log", { headers: { "X-Token": token } });
+    if (!r.ok) throw r;
+    blob = await r.blob();
+  } catch { return toast("Couldn't save the log. Try again."); }
+  const a = document.createElement("a"), p = x => String(x).padStart(2, "0"), d = new Date();
+  a.href = URL.createObjectURL(blob);
+  a.download = `avalon-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+// what evil really went on when it named Merlin: the odds and the reading, not what its bots said aloud
+function merlinHunt() {
+  const g = G(), c = S.reveal.council;
+  if (!c) return "";
+  const cols = [["Votes and teams", c.record], ["Conversation", c.reader?.odds], ["Combined", c.final]].filter(x => x[1]), by = cols.at(-1)[1];
+  const rows = g.seats.map((s, i) => i).filter(i => !g.seats[i].evil).sort((a, b) => by[b] - by[a]);
+  return `<h3>How evil looked for Merlin</h3>
+    <div class="scroll"><table class="odds"><tr><th></th>${cols.map(x => `<th>${x[0]}</th>`).join("")}</tr>${rows.map(i =>
+      `<tr class="${i === g.shot ? "shot" : ""}"><th>${nm(i)}${g.seats[i].role === "merlin" ? " (Merlin)" : ""}</th>${cols.map(x => `<td>${Math.round(x[1][i] * 100)}%</td>`).join("")}</tr>`).join("")}</table></div>
+    ${c.reader?.why ? `<p>From the conversation: “${numbered(c.reader.why)}”</p>` : ""}
+    <p class="key">${c.final ? `Evil named ${nm(g.shot)}. ` : `${nm(g.dagger)} made the final choice. These are the bots' odds. `}“Votes and teams” is worked out from every vote, team and quest.${c.reader ? " “Conversation” is an AI's reading of the whole game." : ""}</p>`;
+}
+
 function drawReveal() {
   const g = G(), r = S.reveal, el = $("#reveal"), key = S.code + g.reason + S.remarked + r.plans.length + g.proposals.length;
   if (el.dataset.key === key) return;
@@ -368,12 +396,15 @@ function drawReveal() {
   const bots = g.seats.map((s, i) => i).filter(i => !g.seats[i].human);
   el.innerHTML = `<h2 class="${g.winner === "evil" ? "bad" : "fine"}">${g.winner === "evil" ? "Evil" : "Good"} wins</h2>
     <p>${esc(g.reason)}. You were ${ROLES[g.role][0]}, so you ${won ? "won" : "lost"}.</p>
+    <p><button id="savelog">Save game log</button></p>
     ${r.guesses.map(x => `<p>${nm(x.seat)} guessed evil after quest 3: ${x.right} of ${x.of} right.</p>`).join("")}
+    ${merlinHunt()}
     ${r.moments.length ? `<h3>What you may have missed</h3><ul>${r.moments.map(m => `<li>Quest ${m.quest + 1}: <b>${nm(m.seat)}</b> (${ROLES[g.seats[m.seat].role][0]}) ${numbered(m.text)}.</li>`).join("")}</ul>` : ""}
     <h3>What the bots were up to</h3>
     ${bots.map(i => `<details><summary>${nm(i)}, ${ROLES[g.seats[i].role][0]}</summary>${r.plans.filter(p => p.seat === i).map(p => `<p>Quest ${p.quest + 1}: ${numbered(p.why)}</p>`).join("")}</details>`).join("")}
     <h3>Did a bot give itself away?</h3>
     ${S.remarked ? `<p class="note">Noted. Thanks.</p>` : `<form id="remark"><input name="text" maxlength="300" placeholder="Who, and what tipped you off" aria-label="Who gave themselves away, and how"><button>Save</button></form>`}`;
+  $("#savelog").onclick = saveLog;
   const f = $("#remark");
   if (f) f.onsubmit = e => { e.preventDefault(); if (f.text.value.trim()) act("remark", { text: f.text.value }); };
 }

@@ -166,6 +166,11 @@ async def poll(request: Request, v: int = 0):
     return r.view(token)
 
 
+@app.get("/api/log")
+async def game_log(request: Request):
+    return Response(find(request.headers.get("x-token", "")).log(), media_type="application/json")
+
+
 @app.post("/api/act")
 async def act(request: Request):
     d = await body(request)

@@ -122,11 +122,18 @@ input[name=code] { text-transform: uppercase; letter-spacing: .25em; font-weight
 .votes .in { background: color-mix(in srgb, var(--brass) 34%, var(--paper)); }
 .votes .led { border-color: var(--brass); }
 .key { color: var(--dim); font-size: 14px; margin-top: 8px; }
+.odds { border-collapse: collapse; margin-bottom: 10px; font-variant-numeric: tabular-nums lining-nums; }
+.odds th { text-align: left; font-weight: 400; padding: 6px 14px 6px 0; }
+.odds td, .odds tr:first-child th { text-align: right; padding: 6px 0 6px 18px; }
+.odds tr:first-child th { color: var(--dim); font-size: 14px; vertical-align: bottom; }
+.odds tr + tr { border-top: 1px solid var(--line); }
+.odds .shot th, .odds .shot td { font-weight: 700; }
 .scroll { overflow-x: auto; }
 
 /* ---------- reveal ---------- */
 #reveal h2 { font-size: 34px; }
 #reveal h3 { font-size: 21px; margin: 24px 0 8px; }
+#savelog { margin-top: 10px; }
 #reveal ul { list-style: none; padding: 0; }
 #reveal li { padding: 7px 0; border-top: 1px solid var(--line); max-width: 62ch; }
 #reveal details { border-top: 1px solid var(--line); padding: 8px 0; max-width: 62ch; }

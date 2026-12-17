@@ -2,6 +2,7 @@
 
   python tests/browser_game.py 7 http://localhost:8100 shots/
 """
+import json
 import random
 import sys
 import time
@@ -112,6 +113,11 @@ with sync_playwright() as p:
         mac.wait_for_timeout(250)
     for pg, who in ((phone, "phone"), (mac, "mac")):
         shot(pg, who, "reveal")
+        with pg.expect_download() as d:  # both players can keep the game log
+            pg.click("#savelog")
+        log = json.loads(open(d.value.path()).read())
+        assert log["winner"] and len(log["roles"]) == seats and log["chat"], "the saved log is incomplete"
+        print(who, "saved", d.value.suggested_filename)
     print("finished:", mac.locator("#reveal h2").inner_text(), "|", mac.locator("#reveal p").first.inner_text(),
           f"| {time.time() - t0:.0f}s | page errors: {errors}")
     b.close()

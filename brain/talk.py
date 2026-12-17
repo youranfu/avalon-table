@@ -115,6 +115,32 @@ def mentioned(text, names):
     return sorted(found, key=found.get)
 
 
+_AGAINST = re.compile(r"\b(evil|bad|fail\w*|reject\w*|against|never|not|no|without)\b|n[’']t\b", re.I)
+
+
+def first_ideas(g, chat):
+    """Teams that someone other than their leader came up with first: [(proposal index, seat who had the idea)].
+    Only exact matches within one quest count. Looser hints are left to whoever reads the conversation."""
+    people, out, k = [s.name for s in g.seats], [], 0
+    ideas, fresh = [], []  # fresh: said while the current team was already on the table, so it can't have inspired it
+    for c in chat:
+        if c.get("seat") is not None:
+            said = set() if _AGAINST.search(c["text"]) else set(mentioned(c["text"], people))
+            if said and re.search(r"\b(me|myself)\b", c["text"], re.I):
+                said.add(c["seat"])
+            fresh.append((c["q"], said, c["seat"]))
+        elif " swaps " in c["text"]:  # the leader changed the team, so what was said before that came first
+            ideas, fresh = ideas + fresh, []
+        elif re.search(r": \d+ approve, \d+ reject", c["text"]) and k < len(g.proposals):
+            p = g.proposals[k]
+            this = (p["quest"], set(p["team"]))
+            first = next((x[2] for x in ideas if x[:2] == this), p["leader"])
+            if first != p["leader"]:
+                out.append((k, first))
+            ideas, fresh, k = [*ideas, (*this, p["leader"]), *fresh], [], k + 1
+    return out
+
+
 # ---------- planner ----------
 async def plan(llm, meter, g, mind, s, persona, chat, plan_type, may_claim, rng):
     """Fill in this quest's plan. Returns stance per seat (-2 vouch .. +2 accuse), facts to cite, claim, private note."""
@@ -318,28 +344,36 @@ The player hearing this is {tag(g, s)}: {persona['style']}. {'Easily moved by ot
 
 # ---------- assassin ----------
 async def name_merlin(llm, meter, g, s, chat):
-    """Log-weights per seat from a careful read of the whole game. Evil has revealed itself by now."""
+    """Log-weights per seat from a careful read of the whole game, and the read itself for the game log.
+    Evil has revealed itself by now."""
     zero = [0.] * g.n
     if not llm.on:
-        return zero
+        return zero, None
     good = [i for i in range(g.n) if not g.is_evil(i)]
     evil = [i for i in range(g.n) if g.is_evil(i)]
     hidden = next((i for i in evil if g.seats[i].role == "mordred"), None)
+    ideas = [f"Quest {p['quest'] + 1}: {tag(g, s)} was the first to suggest {names(g, p['team'])}, before {tag(g, p['leader'])} "
+             "proposed that team." for p, s in ((g.proposals[k], s) for k, s in first_ideas(g, chat))]
     system = f"""You advise the evil team in Avalon at the moment they must name Merlin. {rules(g)}
 Merlin saw every evil player except Mordred. Look for a loyal player whose votes and hints fit that exact knowledge, \
 including anyone who tried to hide it. Percival may be acting as a decoy.
-Reply with JSON only: {{"odds": {{"<seat number>": 0..100}}, "why": "<one sentence>"}} covering every candidate."""
+Credit a team to whoever suggested it first. A leader who proposes a team someone else had already named may only be \
+agreeing, so that proposal says little about the leader and more about the one who thought of it. A vote that most of the \
+table shared says little about anyone.
+Reply with JSON only: {{"odds": {{"<seat number>": 0..100}}, "why": "<one or two short sentences: the votes or comments \
+that point to your top candidate, using players' names>"}} covering every candidate."""
     user = f"""Evil players: {names(g, evil)}. Merlin could not see {tag(g, hidden) if hidden is not None else 'anyone'}.
 Candidates: {names(g, good)}.
 
 Facts:
-{chr(10).join(record(g))}
+{chr(10).join(record(g) + ideas)}
 
 Full conversation. {FENCE}
 {transcript(chat, 160)}"""
     d = await llm.ask("assassin", ASSASSIN, system, user, meter, effort="medium", wait=45)
     if not d:
-        return zero
+        return zero, None
     odds = _per_seat(d.get("odds"), g.n, -1, 100)
     tot = sum(odds[i] for i in good) or 1
-    return [math.log(max(odds[i] / tot, .03)) * .8 if i in good else 0. for i in range(g.n)]
+    return ([math.log(max(odds[i] / tot, .03)) * .8 if i in good else 0. for i in range(g.n)],
+            dict(odds=[round(x / tot, 2) if i in good else 0 for i, x in enumerate(odds)], why=str(d.get("why", ""))[:400]))

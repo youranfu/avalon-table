@@ -23,7 +23,7 @@ log = logging.getLogger("avalon.room")
 DATA = Path(__file__).resolve().parent.parent / "data"
 KEEP = ("code", "settings", "players", "game", "mind", "chat", "personas", "voices", "notes", "plans_for", "heard",
         "insider", "talk_key", "talk_from", "queue", "ready", "guesses", "story", "meter", "started", "games_played",
-        "remarks", "touched", "floated")
+        "remarks", "touched", "floated", "council", "ended")
 
 
 # Bot math runs on one background thread. Big tables need large scratch arrays, so doing one at a time keeps memory low.
@@ -49,7 +49,7 @@ class Room:
         self.plans_for, self.heard, self.insider = -1, {}, {}
         self.talk_key, self.talk_from, self.queue, self.ready = None, 0, [], set()
         self.guesses, self.story, self.meter, self.started, self.remarks = {}, [], {}, 0, {}
-        self.floated = None
+        self.floated, self.council, self.ended = None, None, 0
 
     # ---------- plumbing ----------
     def bump(self, save=False):
@@ -74,7 +74,8 @@ class Room:
         d = pickle.loads(path.read_bytes())  # our own file, written by save()
         r = cls(d["code"], llm, d["settings"], speed)
         for k in KEEP:
-            setattr(r, k, d[k])
+            if k in d:  # a save from an older version lacks the newest fields
+                setattr(r, k, d[k])
         return r
 
     async def wait(self, seconds):
@@ -436,15 +437,24 @@ class Room:
             self.ready = set()
             self.typing = "all"
             self.bump()
-            extra = np.array(await talk.name_merlin(self.llm, self.meter, g, evil_bots[0], self.chat)) if evil_bots else 0
+            extra, read = await talk.name_merlin(self.llm, self.meter, g, evil_bots[0], self.chat) if evil_bots else (0, None)
+            extra = np.array(extra)
+            self.council = dict(record=m.merlin_guess().round(2).tolist(), reader=read, bots={})  # why evil chose, for the log
             self.typing = None
-            self.hunch = {}
+            self.hunch, top, told = {}, int(np.argmax(read["odds"])) if read else None, False
             for s in evil_bots:
                 p = m.merlin_guess(extra + .25 * np.minimum(self.insider[s], 3) + m.rng.normal(0, .25, g.n))
                 self.hunch[s] = p
-                t = int(np.argmax(p))
+                self.council["bots"][s] = p.round(2).tolist()
+                t, second = (int(x) for x in np.argsort(-p)[:2])
+                if t != top:
+                    why = "No single moment gave them away, only the voting record as a whole. Say that, and don't invent a moment."
+                elif told:
+                    why = f"A partner has already said why, so agree in a few words and name {talk.tag(g, second)} as your second choice. Give no reason for either."
+                else:
+                    why, told = f"This is your real reason: “{read['why']}” Put it in your own words and add no other evidence.", True
                 await self.utter(s, "council", extra=f"The game is over for hiding: you are openly evil now. Tell your partners you "
-                                 f"think {talk.tag(g, t)} is Merlin and which vote or comment gave them away.", target=t)
+                                 f"think {talk.tag(g, t)} is Merlin. {why}", target=t)
                 await self.wait(2)
         if g.seats[g.dagger].human:
             await self.until(lambda: g.phase != "assassin")
@@ -458,6 +468,7 @@ class Room:
                 for i in talk.mentioned(c["text"], [x.name for x in g.seats]):
                     if not g.is_evil(i):
                         votes[i] += .5
+        self.council["final"] = (votes / votes.sum()).round(2).tolist()
         await self.wait(3)
         g.shoot(g.dagger, int(np.argmax(votes)))
         self.table(f"{g.seats[g.dagger].name} names {g.seats[g.shot].name} as Merlin.")
@@ -465,21 +476,27 @@ class Room:
 
     def finish(self):
         g = self.game
-        self.flash = None
+        self.flash, self.ended = None, time.time()
         self.table(f"{'Good' if g.winner == 'good' else 'Evil'} wins. {g.reason}.")
         self.bump(save=True)
         self.write_log()
 
-    def write_log(self):
+    def log(self):
+        """The whole finished game as one line of JSON, with every secret in it."""
         g = self.game
-        DATA.mkdir(exist_ok=True)
-        row = dict(room=self.code, game=self.games_played, when=int(self.started), minutes=round((time.time() - self.started) / 60, 1),
+        if g is None or g.phase != "over":
+            raise RuleError("The log is ready when the game ends")
+        row = dict(room=self.code, game=self.games_played, when=int(self.started), minutes=round((self.ended - self.started) / 60, 1),
                    roles=[s.role for s in g.seats], names=[s.name for s in g.seats], humans=self.humans, lady=g.lady,
                    proposals=g.proposals, quests=g.quests, lady_log=g.lady_log, shot=g.shot, winner=g.winner,
                    reason=g.reason, chat=self.chat, story=self.story, guesses=self.guesses, remarks=self.remarks,
-                   voices=self.voices, meter=self.meter)
+                   voices=self.voices, meter=self.meter, council=self.council)
+        return json.dumps(row, default=lambda o: o.item() if hasattr(o, "item") else str(o))
+
+    def write_log(self):
+        DATA.mkdir(exist_ok=True)
         with open(DATA / "games.jsonl", "a") as f:
-            f.write(json.dumps(row, default=lambda o: o.item() if hasattr(o, "item") else str(o)) + "\n")
+            f.write(self.log() + "\n")
 
     # ---------- players' moves ----------
     def act(self, token, kind, d):
@@ -587,7 +604,8 @@ class Room:
         guesses = [dict(seat=s, right=sum(g.is_evil(x) for x in d["seats"]), of=len(d["seats"]))
                    for s, d in self.guesses.items() if not g.is_evil(s) and d["seats"]]
         return dict(plans=[{k: x[k] for k in ("quest", "seat", "gist", "why")} for x in self.story],
-                    moments=sorted(uniq, key=lambda x: x["quest"]), guesses=guesses)
+                    moments=sorted(uniq, key=lambda x: x["quest"]), guesses=guesses,
+                    council=self.council)
 
 
 def clean_settings(d, joined=0):

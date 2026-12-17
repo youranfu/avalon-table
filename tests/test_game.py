@@ -1,5 +1,6 @@
 import asyncio
 import itertools
+import json
 import random
 
 import numpy as np
@@ -369,3 +370,66 @@ def test_change_players_after_a_game():
             r.act(ann, "lobby", {})
         r.task.cancel()
     asyncio.run(go())
+
+
+def test_game_log_only_after_the_game(tmp_path, monkeypatch):
+    """The log holds every secret, so it opens only when the game is over, and it explains evil's pick for Merlin."""
+    monkeypatch.setattr("server.room.DATA", tmp_path)
+
+    async def go():
+        found = False
+        for _ in range(40):
+            r = Room("LOGS", LLM(token=""), dict(n=7, lady=True), speed=0)
+            with pytest.raises(RuleError):
+                r.log()  # no game yet
+            r.start()
+            with pytest.raises(RuleError):
+                r.log()  # not in the middle of one
+            await asyncio.wait_for(r.task, 120)
+            d = json.loads(r.log())
+            assert len(d["roles"]) == 7 and d["winner"] == r.game.winner and d["chat"] and "token" not in r.log()
+            assert (d["council"] is not None) == (d["shot"] >= 0)
+            if d["council"]:
+                evil = [i for i, x in enumerate(d["roles"]) if x in ("morgana", "mordred", "assassin", "minion")]
+                assert sorted(int(s) for s in d["council"]["bots"]) == evil and len(d["council"]["record"]) == 7
+                assert abs(sum(d["council"]["final"]) - 1) < .05 and "council" not in json.dumps(r.game.view(0))
+                again = Room.restore(tmp_path / "rooms" / "LOGS.pkl", r.llm)
+                assert again.council["record"] == d["council"]["record"]
+                found = True
+                break
+        assert found
+    asyncio.run(go())
+
+
+def test_merlin_read_is_kept():
+    """What the AI answers about Merlin is kept for the log, next to the weights it becomes."""
+    g = deal(5)
+    evil = [i for i in range(5) if g.is_evil(i)]
+
+    class Fake:
+        on = True
+
+        async def ask(self, *a, **k):
+            return dict(odds={str(i + 1): 25 for i in range(5)}, why="Because.")
+    weights, read = asyncio.run(talk.name_merlin(Fake(), {}, g, evil[0], []))
+    assert read["why"] == "Because." and [i for i in range(5) if read["odds"][i] == 0] == evil
+    assert all((weights[i] == 0) == (i in evil) for i in range(5))
+
+
+def test_first_idea_gets_the_credit():
+    """A leader who copies a team someone else named first is not the one who thought of it."""
+    g = deal(7)
+    say = lambda i, text: dict(who=f"P{i}", seat=i, text=text, q=0)  # noqa: E731
+    vote = dict(who=None, seat=None, q=0, text="P0, P1: 2 approve, 5 reject. The team is turned down.")
+    swap = dict(who=None, seat=None, q=0, text="P3 swaps P1 for P2.")
+    team = lambda leader, *t: dict(quest=0, leader=leader, team=list(t), votes=[False] * 7, passed=False)  # noqa: E731
+    g.proposals = [team(0, 0, 1), team(1, 2, 5)]
+    assert talk.first_ideas(g, [say(4, "let's try 3, 6"), vote, vote]) == [(1, 4)]
+    assert talk.first_ideas(g, [say(4, "I'd never send 3, 6"), vote, vote]) == []
+    assert talk.first_ideas(g, [vote, say(4, "3, 6 works"), vote]) == []  # already on the table
+    assert talk.first_ideas(g, [say(1, "3, 6 next"), say(4, "yes, 3, 6"), vote, vote]) == []  # the leader's own idea
+    assert talk.first_ideas(g, [say(5, "take me and 3"), vote, vote]) == [(1, 5)]
+    g.proposals = [team(3, 2, 5)]
+    assert talk.first_ideas(g, [say(4, "swap in 3, so 3 and 6"), swap, vote]) == [(0, 4)]
+    g.proposals = [team(0, 0, 1), team(1, 1, 0)]
+    assert talk.first_ideas(g, [vote, vote]) == [(1, 0)]  # proposed by an earlier leader

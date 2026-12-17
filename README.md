@@ -35,7 +35,8 @@ On a Mac, double-click `play.command`. Other devices on the same Wi-Fi scan the 
 | `AI_BUILDER_TOKEN` | Key for the AI Builders API, which powers the talk. Without it, bots use stock lines. Put it in `.env`. |
 | `ROOM_PASS` | Passphrase needed to open a table. Set this on any public deployment, since each game spends API credit. |
 
-Tables live in one process, so run a single worker.
+Tables live in one process, so run a single worker. Finished games are added to `data/games.jsonl`. A cloud host usually
+wipes that on restart, so the end screen also has a "Save game log" button.
 
 ## Check it
 
