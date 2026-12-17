@@ -13,16 +13,17 @@
 <body>
 
 <main id="home" class="sheet" hidden>
-  <h1>Avalon</h1>
-  <p class="lede">A table for you, your friends, and some untrustworthy company.</p>
+  <div id="lang" class="segments" role="group" aria-label="Language / 语言"><button type="button" data-lang="en" lang="en">English</button><button type="button" data-lang="zh" lang="zh-CN">中文</button></div>
+  <h1 data-zh="阿瓦隆">Avalon</h1>
+  <p class="lede" data-zh="凑一桌，你、朋友，还有几个信不过的家伙。">A table for you, your friends, and some untrustworthy company.</p>
   <form id="enter">
-    <label>Your name <input name="name" maxlength="14" autocomplete="nickname" required></label>
+    <label><span data-zh="你的名字">Your name</span> <input name="name" maxlength="14" autocomplete="nickname" required></label>
     <div id="pick-mode" class="segments" role="tablist">
-      <button type="button" data-mode="open" role="tab">New table</button>
-      <button type="button" data-mode="join" role="tab">Join a table</button>
+      <button type="button" data-mode="open" role="tab" data-zh="新开一桌">New table</button>
+      <button type="button" data-mode="join" role="tab" data-zh="加入一桌">Join a table</button>
     </div>
-    <div data-for="join"><label>Table code <input name="code" maxlength="5" autocapitalize="characters" autocomplete="off" spellcheck="false"></label></div>
-    <div data-for="open"><label id="pass-row" hidden>Passphrase <input name="passphrase" type="password" autocomplete="off"></label></div>
+    <div data-for="join"><label><span data-zh="桌号">Table code</span> <input name="code" maxlength="5" autocapitalize="characters" autocomplete="off" spellcheck="false"></label></div>
+    <div data-for="open"><label id="pass-row" hidden><span data-zh="口令">Passphrase</span> <input name="passphrase" type="password" autocomplete="off"></label></div>
     <button class="main" type="submit"></button>
   </form>
 </main>
@@ -37,26 +38,26 @@
   </header>
   <section id="talk">
     <div id="tabs" class="segments" hidden>
-      <button data-tab="reveal">What really happened</button>
-      <button data-tab="chat">Table talk</button>
+      <button data-tab="reveal" data-zh="真相">What really happened</button>
+      <button data-tab="chat" data-zh="聊天记录">Table talk</button>
     </div>
     <div id="chat" role="log" aria-live="polite"></div>
     <div id="reveal" hidden></div>
-    <button id="latest" hidden>New messages</button>
+    <button id="latest" hidden data-zh="有新消息">New messages</button>
     <div id="typing"></div>
     <div id="dock"></div>
     <form id="say">
-      <button type="button" id="role" aria-label="Hold to see your role">Hold for role</button>
-      <input name="text" maxlength="400" placeholder="Say something" autocomplete="off" enterkeyhint="send" aria-label="Say something to the table">
-      <button type="submit" aria-label="Send">Send</button>
+      <button type="button" id="role" aria-label="Hold to see your role" data-zh-aria-label="按住查看你的身份" data-zh="按住看身份">Hold for role</button>
+      <input name="text" maxlength="400" placeholder="Say something" data-zh-placeholder="说点什么" autocomplete="off" enterkeyhint="send" aria-label="Say something to the table" data-zh-aria-label="对全桌说话">
+      <button type="submit" aria-label="Send" data-zh-aria-label="发送" data-zh="发送">Send</button>
     </form>
   </section>
   <aside id="secret" hidden></aside>
 </main>
 
-<dialog id="dialog"><div></div><button class="plain" data-close>Close</button></dialog>
+<dialog id="dialog"><div></div><button class="plain" data-close data-zh="关闭">Close</button></dialog>
 <div id="toast" role="status" hidden></div>
-<div id="offline" role="status" hidden>Reconnecting…</div>
+<div id="offline" role="status" hidden data-zh="正在重新连接…">Reconnecting…</div>
 <script src="app.js" type="module"></script>
 </body>
 </html>

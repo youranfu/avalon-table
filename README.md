@@ -4,6 +4,11 @@ Play *The Resistance: Avalon* in the browser with 5 to 10 players. People take s
 rest. Roles: Merlin, Percival, Morgana, Mordred, Assassin, loyal servants, and a Minion at 10 players, with an optional
 Lady of the Lake. With 5 or 6 players, Morgana or Mordred doubles as the Assassin.
 
+The table can run in English or Simplified Chinese. Whoever opens it picks on the home page, and the bots talk in that
+language too. Type names or seat numbers: `3`, `3号` and `1246` all work.
+
+中文：在首页切换语言，开桌后全桌都用中文，机器人也说中文。
+
 ## How the bots think
 
 **Math supplies the odds, dice choose, and a language model supplies the words.**

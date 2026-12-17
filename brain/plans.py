@@ -42,6 +42,36 @@ WHIMS = {
 }
 
 
+GIST_ZH = {
+    "build trust now, strike later": "先攒信任，后面再动手",
+    "keep away from partners in public": "明面上跟队友保持距离",
+    "push suspicion onto a partner to earn trust": "踩一脚队友，换大家信任",
+    "set two loyal players against each other": "挑两个好人互相咬",
+    "sabotage early and blame someone else": "早点破坏任务，再甩锅给别人",
+    "back whoever the table already trusts": "大家信谁就跟谁",
+    "sound like someone with inside knowledge": "装出一副知道内情的样子",
+    "claim to be Percival if it helps": "有必要就跳派西维尔",
+    "question every team, like a careful loyal": "像个谨慎的好人，每个队伍都挑刺",
+    "listen first, speak when it counts": "先听，关键时刻再开口",
+    "press one suspect on their votes": "盯住一个可疑的人，追问投票",
+    "provoke people to see who flinches": "故意挑衅，看谁先慌",
+    "gather a group you trust and push it": "拉起一队信得过的人，推到底",
+    "back whoever has the best record": "谁的记录好就跟谁",
+    "act as if you know more than you do, to draw the assassin": "装得知道很多，引刺客来刀",
+    "question every team": "每个队伍都要质疑",
+    "defend the person everyone is piling on": "大家都在踩谁，就替谁说话",
+    "this quest, go against your own read and call it a hunch": "这一轮跟自己的判断反着来，就说是直觉",
+    "this quest, wave teams through for no good reason": "这一轮没什么理由，就是放行",
+    "this quest, dig in against teams for no good reason": "这一轮没什么理由，就是不同意",
+    "this quest, try something nobody expects": "这一轮来点谁都想不到的",
+}
+
+
+def gist_zh(gist):
+    """A plan's theme in Chinese, for the end screen when no AI wrote a note of its own."""
+    return "；".join(GIST_ZH.get(x, x) for x in gist.split("; "))
+
+
 def draw_plan(rng, evil, whim=.15):
     menu = EVIL_PLANS if evil else GOOD_PLANS
     names = list(menu)

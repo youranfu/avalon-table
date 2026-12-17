@@ -21,6 +21,7 @@ from .game import Game, RuleError, Seat
 
 log = logging.getLogger("avalon.room")
 DATA = Path(__file__).resolve().parent.parent / "data"
+ROLES_ZH = dict(merlin="梅林", percival="派西维尔", loyal="忠臣", morgana="莫甘娜", mordred="莫德雷德", assassin="刺客", minion="爪牙")
 KEEP = ("code", "settings", "players", "game", "mind", "chat", "personas", "voices", "notes", "plans_for", "heard",
         "insider", "talk_key", "talk_from", "queue", "ready", "guesses", "story", "meter", "started", "games_played",
         "remarks", "touched", "floated", "council", "ended")
@@ -32,6 +33,12 @@ MATH = ThreadPoolExecutor(max_workers=1, thread_name_prefix="math")
 
 def think(fn, *args):
     return asyncio.get_running_loop().run_in_executor(MATH, fn, *args)
+
+
+def reading_time(text):
+    """Seconds a person needs for a line. Chinese packs more into each character but has no spaces to count."""
+    han = len(re.findall("[\u3400-\u9fff]", text))
+    return .2 * len(re.sub("[\u3400-\u9fff]", " ", text).split()) + .11 * han
 
 
 class Room:
@@ -91,8 +98,17 @@ class Room:
                 return False
         return True
 
-    def table(self, text):
-        self.chat.append(dict(who=None, seat=None, text=text, human=False, q=self.game.quest if self.game else 0))
+    def table(self, en, zh, kind=None):
+        """A line from the table itself. kind marks the ones that code reads back: vote and swap."""
+        self.chat.append(dict(who=None, seat=None, text=self.tr(en, zh), human=False, q=self.game.quest if self.game else 0,
+                              kind=kind))
+
+    @property
+    def lang(self):
+        return self.settings.get("lang", "en")
+
+    def tr(self, en, zh):
+        return zh if self.lang == "zh" else en
 
     def say(self, seat, text):
         s = self.game.seats[seat]
@@ -163,6 +179,7 @@ class Room:
         seats = [(p["name"], p) for p in self.players] + [(p["name"], None) for p in people]
         rng.shuffle(seats)
         self.game = g = Game.deal([Seat(nm, human=pl is not None) for nm, pl in seats], self.settings["lady"])
+        g.lang = self.lang
         for i, (_, pl) in enumerate(seats):
             if pl is not None:
                 pl["seat"] = i
@@ -176,9 +193,12 @@ class Room:
             self.heard[i], self.insider[i] = 0, [0.] * n
         self.started = time.time()
         self.games_played += 1
-        roles = [r.capitalize() for r in sorted({s.role for s in g.seats} - {"loyal"})]
-        self.table(f"A new game begins with {', '.join(roles)}. {g.seats[g.leader].name} leads first."
-                   + (f" {g.seats[g.lady_holder].name} holds the Lady of the Lake." if g.lady else ""))
+        roles = sorted({s.role for s in g.seats} - {"loyal"})
+        first, lady = g.seats[g.leader].name, g.seats[g.lady_holder].name if g.lady else ""
+        self.table(f"A new game begins with {', '.join(r.capitalize() for r in roles)}. {first} leads first."
+                   + (f" {lady} holds the Lady of the Lake." if lady else ""),
+                   f"新的一局开始了，本局有{'、'.join(ROLES_ZH[r] for r in roles)}。{first}先当队长。"
+                   + (f"{lady}持有湖中仙女。" if lady else ""))
         self.launch()
         self.bump(save=True)
 
@@ -196,7 +216,7 @@ class Room:
             raise
         except Exception:
             log.exception("table %s stopped", self.code)
-            self.table("Something went wrong at this table. Start a new game to continue.")
+            self.table("Something went wrong at this table. Start a new game to continue.", "这一桌出了点问题，请重新开一局。")
             self.bump()
 
     # ---------- phases ----------
@@ -282,14 +302,14 @@ class Room:
             self.notes[s]["claim"] = None  # a claim is made once
             self.notes[s]["cite"] = []
         self.bump()
-        return time.time() + self.speed * min(9., .8 + .2 * len(text.split()))
+        return time.time() + self.speed * min(9., .8 + reading_time(text))
 
     def responders(self, msg):
         g, rng, text = self.game, self.mind.rng, msg["text"]
         named = [s for s in talk.mentioned(text, [x.name for x in g.seats]) if s in self.bots]
         if named:
             return named[:2]
-        if rng.random() < (.9 if "?" in text else .5):
+        if rng.random() < (.9 if re.search("[?？吗呢]", text) else .5):
             w = np.array([self.personas[s]["talk"] for s in self.bots])
             return [int(rng.choice(self.bots, p=w / w.sum()))]
         return []
@@ -335,7 +355,8 @@ class Room:
                 team, out, new = swap
                 g.float_team(g.leader, team)
                 self.floated, m.said = team, {}
-                self.table(f"{g.seats[g.leader].name} swaps {g.seats[out].name} for {g.seats[new].name}.")
+                who, off, on = (g.seats[x].name for x in (g.leader, out, new))
+                self.table(f"{who} swaps {off} for {on}.", f"{who}把{off}换成了{on}。", "swap")
                 await self.utter(g.leader, "switch", extra=(out, new), vote=True)
         said = dict(m.said)
         m.note_proposal(g.leader, g.team)
@@ -376,8 +397,10 @@ class Room:
         g.proposals[-1]["broke"] = broke
         passed = await think(m.note_votes, team, votes)
         yes = sum(votes)
-        self.table(f"{', '.join(g.seats[i].name for i in team)}: {yes} approve, {g.n - yes} reject. "
-                   + ("The quest begins." if passed else "The team is turned down."))
+        went = [g.seats[i].name for i in team]
+        self.table(f"{', '.join(went)}: {yes} approve, {g.n - yes} reject. "
+                   + ("The quest begins." if passed else "The team is turned down."),
+                   f"{'、'.join(went)}：{yes}票同意，{g.n - yes}票反对。" + ("任务开始。" if passed else "队伍被否决。"), "vote")
         self.flash = "votes"
         self.bump(save=True)
         await self.wait(4.5)
@@ -395,7 +418,8 @@ class Room:
         x = g.quests[-1]
         await think(m.note_quest, x["team"], x["fails"])
         self.table(f"Quest {q} {'succeeds' if ok else 'fails'} with "
-                   f"{'no Fail cards' if not x['fails'] else str(x['fails']) + ' Fail card' + ('s' if x['fails'] > 1 else '')}.")
+                   f"{'no Fail cards' if not x['fails'] else str(x['fails']) + ' Fail card' + ('s' if x['fails'] > 1 else '')}.",
+                   f"任务{q}{'成功' if ok else '失败'}，" + (f"有{x['fails']}张坏票。" if x["fails"] else "没有坏票。"))
 
     async def do_result(self):
         g = self.game
@@ -420,20 +444,25 @@ class Room:
         said = {True: "evil", False: "good", None: "nothing"}[told]
         g.announce(h, said)
         m.note_lady(h, t, told)
-        self.table(f"{g.seats[h].name} checks {g.seats[t].name} with the Lady of the Lake and "
-                   + ("keeps the answer private." if told is None else f"says: {said}."))
+        self.lady_line(h, t, said)
         await self.utter(h, "lady", extra=f"You just looked at {talk.tag(g, t)} with the Lady of the Lake. "
                          + ("You are keeping the answer to yourself for now. Say so without hinting what it was."
                             if told is None else f"You told the table they are {said.upper()}. Say it in your own words "
                             f"and what it means for the next team."), target=t, said=said)
         await self.wait(1.5)
 
+    def lady_line(self, holder, target, said):
+        a, b = (self.game.seats[i].name for i in (holder, target))
+        self.table(f"{a} checks {b} with the Lady of the Lake and "
+                   + ("keeps the answer private." if said == "nothing" else f"says: {said}."),
+                   f"{a}用湖中仙女查验了{b}，" + {"nothing": "结果没有公开。", "good": "说是好人。", "evil": "说是坏人。"}[said])
+
     async def do_assassin(self):
         g, m = self.game, self.mind
         evil_bots = [s for s in self.bots if g.is_evil(s)]
         if self.flash != "council":
             self.flash = "council"
-            self.table("Three quests succeeded. Evil reveals itself and looks for Merlin.")
+            self.table("Three quests succeeded. Evil reveals itself and looks for Merlin.", "三次任务成功。坏人亮明身份，开始找梅林。")
             self.ready = set()
             self.typing = "all"
             self.bump()
@@ -471,13 +500,24 @@ class Room:
         self.council["final"] = (votes / votes.sum()).round(2).tolist()
         await self.wait(3)
         g.shoot(g.dagger, int(np.argmax(votes)))
-        self.table(f"{g.seats[g.dagger].name} names {g.seats[g.shot].name} as Merlin.")
+        self.shot_line()
         await self.wait(1.5)
+
+    def shot_line(self):
+        a, b = (self.game.seats[i].name for i in (self.game.dagger, self.game.shot))
+        self.table(f"{a} names {b} as Merlin.", f"{a}指认{b}是梅林。")
+
+    def reason(self):
+        """Why the game ended, in the table's language."""
+        g = self.game
+        if g.shot >= 0:
+            return self.tr(g.reason, f"{g.seats[g.shot].name}{'就是' if g.winner == 'evil' else '不是'}梅林")
+        return self.tr(g.reason, "三次任务失败" if g.losses >= 3 else "连续五次否决队伍")
 
     def finish(self):
         g = self.game
         self.flash, self.ended = None, time.time()
-        self.table(f"{'Good' if g.winner == 'good' else 'Evil'} wins. {g.reason}.")
+        self.table(f"{'Good' if g.winner == 'good' else 'Evil'} wins. {g.reason}.", f"{self.reason()}，{'好人' if g.winner == 'good' else '坏人'}获胜。")
         self.bump(save=True)
         self.write_log()
 
@@ -486,7 +526,7 @@ class Room:
         g = self.game
         if g is None or g.phase != "over":
             raise RuleError("The log is ready when the game ends")
-        row = dict(room=self.code, game=self.games_played, when=int(self.started), minutes=round((self.ended - self.started) / 60, 1),
+        row = dict(lang=self.lang, room=self.code, game=self.games_played, when=int(self.started), minutes=round((self.ended - self.started) / 60, 1),
                    roles=[s.role for s in g.seats], names=[s.name for s in g.seats], humans=self.humans, lady=g.lady,
                    proposals=g.proposals, quests=g.quests, lady_log=g.lady_log, shot=g.shot, winner=g.winner,
                    reason=g.reason, chat=self.chat, story=self.story, guesses=self.guesses, remarks=self.remarks,
@@ -510,7 +550,7 @@ class Room:
         if kind == "settings":
             if g and g.phase != "over":
                 raise RuleError("Finish this game first")
-            self.settings = clean_settings(d, len(self.players))
+            self.settings = clean_settings({"lang": self.lang, **d}, len(self.players))
             return self.bump()
         if g is None or me is None:
             raise RuleError("The game has not started")
@@ -534,13 +574,11 @@ class Room:
             g.look(me, int(d.get("target", -1)))
         elif kind == "announce":
             e = g.announce(me, d.get("said"))
-            said = {"good": False, "evil": True, "nothing": None}[e["said"]]
-            self.mind.note_lady(me, e["target"], said)
-            self.table(f"{g.seats[me].name} checks {g.seats[e['target']].name} with the Lady of the Lake and "
-                       + ("keeps the answer private." if said is None else f"says: {e['said']}."))
+            self.mind.note_lady(me, e["target"], {"good": False, "evil": True, "nothing": None}[e["said"]])
+            self.lady_line(me, e["target"], e["said"])
         elif kind == "shoot":
             g.shoot(me, int(d.get("target", -1)))
-            self.table(f"{g.seats[me].name} names {g.seats[g.shot].name} as Merlin.")
+            self.shot_line()
         elif kind == "guess":
             self.guesses[me] = dict(quest=g.quest, seats=[int(x) for x in d.get("seats", []) if 0 <= int(x) < g.n][:4])
         elif kind == "remark":
@@ -563,6 +601,7 @@ class Room:
         if g is None or me is None:
             return out
         v = g.view(me)
+        v["reason"] = self.reason() if g.phase == "over" else ""
         v["proposals"] = [{k: p[k] for k in ("quest", "leader", "team", "votes", "passed")} for p in g.proposals]
         out.update(game=v, chat=self.chat[-250:], typing=self.typing, flash=self.flash, me=me,
                    ready=[h for h in self.humans if h in self.ready and g.phase in ("talk", "result", "assassin")], humans=self.humans, guessed=me in self.guesses,
@@ -579,28 +618,28 @@ class Room:
             for s in self.bots:
                 pals = [x for x in p["team"] if x != s and g.is_evil(x)]
                 if g.is_evil(s) and pals and not p["votes"][s]:
-                    moments.append((p["quest"], s, f"voted against a team with their own partner {nm(pals[0])} on it"))
+                    moments.append((p["quest"], s, f"voted against a team with their own partner {nm(pals[0])} on it", f"自己的队友{nm(pals[0])}在队里，却投了反对"))
                 if g.seats[s].role == "merlin" and p["votes"][s] and any(g.seats[x].role in ("morgana", "assassin", "minion") for x in p["team"]):
-                    moments.append((p["quest"], s, "approved a team they knew had evil on it"))
+                    moments.append((p["quest"], s, "approved a team they knew had evil on it", "明知队里有坏人，还是投了同意"))
                 if s in p.get("broke", []):
-                    moments.append((p["quest"], s, "argued one way, then voted the other"))
+                    moments.append((p["quest"], s, "argued one way, then voted the other", "嘴上说一套，投票是另一套"))
         for q, x in enumerate(g.quests):
             for s, fail in x["cards"].items():
                 if s in self.bots and g.is_evil(s) and not fail:
-                    moments.append((q, s, "was on the quest and played Success"))
-        moments += [(x["quest"], x["seat"], "spent the quest acting on a whim, against their own judgement")
+                    moments.append((q, s, "was on the quest and played Success", "在任务里出了成功票"))
+        moments += [(x["quest"], x["seat"], "spent the quest acting on a whim, against their own judgement", "这一轮一时兴起，跟自己的判断反着来")
                     for x in self.story if x.get("whim")]
         for e in g.lady_log:
             if e["holder"] in self.bots and e["said"] in ("good", "evil") and (e["said"] == "evil") != e["truth"]:
-                moments.append((e["quest"], e["holder"], f"lied about {nm(e['target'])} with the Lady of the Lake"))
+                moments.append((e["quest"], e["holder"], f"lied about {nm(e['target'])} with the Lady of the Lake", f"用湖中仙女查验{nm(e['target'])}后撒了谎"))
         seen, uniq = set(), []
         for x in moments:
             if x not in seen:
                 seen.add(x)
-                uniq.append(dict(quest=x[0], seat=x[1], text=x[2]))
+                uniq.append(dict(quest=x[0], seat=x[1], text=self.tr(*x[2:]), en=x[2]))
         if len(uniq) > 14:  # keep the juiciest ones at a big table
             rank = ("lied", "on a whim", "knew had evil", "played Success", "own partner", "argued one way")
-            uniq = sorted(uniq, key=lambda x: next(i for i, w in enumerate(rank) if w in x["text"]))[:14]
+            uniq = sorted(uniq, key=lambda x: next(i for i, w in enumerate(rank) if w in x["en"]))[:14]
         guesses = [dict(seat=s, right=sum(g.is_evil(x) for x in d["seats"]), of=len(d["seats"]))
                    for s, d in self.guesses.items() if not g.is_evil(s) and d["seats"]]
         return dict(plans=[{k: x[k] for k in ("quest", "seat", "gist", "why")} for x in self.story],
@@ -614,4 +653,4 @@ def clean_settings(d, joined=0):
         raise RuleError("Avalon needs 5 to 10 players")
     if joined > n:
         raise RuleError("More people have joined than that table seats")
-    return dict(n=n, lady=bool(d.get("lady", n >= 7)))
+    return dict(n=n, lady=bool(d.get("lady", n >= 7)), lang="zh" if d.get("lang") == "zh" else "en")

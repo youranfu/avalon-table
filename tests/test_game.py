@@ -2,6 +2,8 @@ import asyncio
 import itertools
 import json
 import random
+import re
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -420,8 +422,8 @@ def test_first_idea_gets_the_credit():
     """A leader who copies a team someone else named first is not the one who thought of it."""
     g = deal(7)
     say = lambda i, text: dict(who=f"P{i}", seat=i, text=text, q=0)  # noqa: E731
-    vote = dict(who=None, seat=None, q=0, text="P0, P1: 2 approve, 5 reject. The team is turned down.")
-    swap = dict(who=None, seat=None, q=0, text="P3 swaps P1 for P2.")
+    vote = dict(who=None, seat=None, q=0, text="", kind="vote")
+    swap = dict(who=None, seat=None, q=0, text="", kind="swap")
     team = lambda leader, *t: dict(quest=0, leader=leader, team=list(t), votes=[False] * 7, passed=False)  # noqa: E731
     g.proposals = [team(0, 0, 1), team(1, 2, 5)]
     assert talk.first_ideas(g, [say(4, "let's try 3, 6"), vote, vote]) == [(1, 4)]
@@ -429,7 +431,60 @@ def test_first_idea_gets_the_credit():
     assert talk.first_ideas(g, [vote, say(4, "3, 6 works"), vote]) == []  # already on the table
     assert talk.first_ideas(g, [say(1, "3, 6 next"), say(4, "yes, 3, 6"), vote, vote]) == []  # the leader's own idea
     assert talk.first_ideas(g, [say(5, "take me and 3"), vote, vote]) == [(1, 5)]
+    assert talk.first_ideas(g, [say(4, "要不36？"), vote, vote]) == [(1, 4)]
+    assert talk.first_ideas(g, [say(5, "我和3号"), vote, vote]) == [(1, 5)]
+    assert talk.first_ideas(g, [say(4, "36不行"), vote, vote]) == []
     g.proposals = [team(3, 2, 5)]
     assert talk.first_ideas(g, [say(4, "swap in 3, so 3 and 6"), swap, vote]) == [(0, 4)]
     g.proposals = [team(0, 0, 1), team(1, 1, 0)]
     assert talk.first_ideas(g, [vote, vote]) == [(1, 0)]  # proposed by an earlier leader
+
+
+@pytest.mark.parametrize("text,seats", [
+    ("3号有问题", [3]), ("三号你说说看", [3]), ("要不1246？", [1, 2, 4, 6]), ("要不1、2、4、6？", [1, 2, 4, 6]), ("Wren说得对", [4]),
+    ("小鱼为什么反对", [3]), ("7号和3号一起", [7, 3]), ("任务2失败了，5号在里面", [5]), ("第3轮谁当队长", []), ("3票同意，4票反对", []),
+    ("还有2个坏人", []), ("比分2比1", []), ("2026年", []), ("37 bring a success", [3, 7]), ("256 rejected", [2, 5, 6]), ("it took 25 minutes", [])])
+def test_seats_in_chinese_and_run_together(text, seats):
+    people = ["Juniper", "Otis", "小鱼", "Wren", "Priya", "Lin", "Cyrus"]
+    assert [i + 1 for i in talk.mentioned(text, people)] == seats
+
+
+def test_chinese_table():
+    """Nothing but names stays in English: table messages, stock lines, the end screen and refused moves."""
+    latin = re.compile("[A-Za-z]{2,}")
+
+    async def go():
+        seen = set()
+        for k in range(30):
+            r = Room("ZHCN", LLM(token=""), dict(n=7, lady=True, lang="zh"), speed=0)
+            r.save = r.write_log = lambda: None
+            r.start()
+            people = {s.name for s in r.game.seats}
+            await asyncio.wait_for(r.task, 120)
+            v = r.reveal()
+            for text in [c["text"] for c in r.chat] + [x["text"] for x in v["moments"]] + [x["why"] for x in v["plans"]] + [r.reason()]:
+                assert not set(latin.findall(text)) - people, text
+            seen |= {c["kind"] for c in r.chat if c.get("kind")} | {"shot" if r.game.shot >= 0 else "no shot"}
+        assert seen == {"vote", "shot", "no shot"}  # swaps need real talk
+        token = r.join("Ann")
+        r.act(token, "settings", dict(n=6, lady=False))
+        assert r.lang == "zh"  # changing the size keeps the language
+    asyncio.run(go())
+
+
+def test_chinese_prompts_and_lines():
+    g = deal(7)
+    ask = lambda: talk.speaker_prompt(g, 0, PERSONAS[0], [], "x", [], [], None)[0]  # noqa: E731
+    assert "Simplified Chinese" not in ask()
+    g.lang = "zh"
+    assert "Simplified Chinese" in ask() and "first names" not in ask()
+    assert talk.clean("Wren（#4）：我觉得#3有问题，P1 (#2)还行", "Wren") in ("我觉得3号有问题，P1还行", "Wren：我觉得3号有问题，P1还行")
+
+
+def test_every_refused_move_has_a_chinese_version():
+    root = Path(__file__).parent.parent
+    page = (root / "web/app.js").read_text()
+    for f in ("server/game.py", "server/room.py", "server/app.py"):
+        for text in re.findall(r'(?:RuleError|HTTPException)\((?:\d+, )?"([^"]+)"\)', (root / f).read_text()):
+            assert f'"{text}": "' in page, text
+

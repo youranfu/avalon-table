@@ -26,7 +26,13 @@ button.on { background: var(--wash); border-color: var(--lake); }
 input { width: 100%; border: 1px solid var(--line); background: var(--paper); border-radius: 10px; padding: 10px 12px; min-height: 44px; }
 input[type=checkbox] { width: 22px; min-height: 22px; accent-color: var(--lake); }
 
+/* Chinese: the Latin fonts have no Chinese characters, so name good ones for each system */
+:lang(zh) body, body:lang(zh) { font-family: "Alegreya Sans", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif; line-height: 1.5; }
+:lang(zh) :is(h1, h2, h3, .serif) { font-family: Alegreya, "Songti SC", "Noto Serif SC", "PingFang SC", serif; line-height: 1.25; }
+
 /* ---------- entering and waiting ---------- */
+#lang { width: max-content; margin: 0 0 22px auto; }
+#lang button { padding: 4px 14px; min-height: 36px; font-size: 15px; }
 .sheet { max-width: 440px; margin: 0 auto; padding: max(8vh, 28px) 22px 40px; }
 .sheet h1 { font-size: 56px; font-weight: 800; letter-spacing: -.02em; }
 .sheet h2 { font-size: 24px; margin: 28px 0 10px; }
@@ -78,6 +84,9 @@ input[name=code] { text-transform: uppercase; letter-spacing: .25em; font-weight
 .seat.evil { border-color: var(--blood); box-shadow: inset 0 0 0 1px var(--blood); }
 .seat .mark { position: absolute; top: -7px; right: -3px; display: flex; gap: 2px; }
 .seat .mark i { font: 700 12px/1 "Alegreya Sans"; background: var(--ink); color: var(--paper); border-radius: 7px; padding: 3px 5px; }
+.seat .mark.next { right: auto; left: -3px; }
+.seat .mark.next i { background: var(--paper); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--brass); }
+.seat .mark.next span { display: none; }
 .seat .mark i.yes { background: var(--lake); color: var(--on-lake); }
 .seat .mark i.no { background: var(--blood); color: var(--on-blood); }
 
@@ -133,7 +142,7 @@ input[name=code] { text-transform: uppercase; letter-spacing: .25em; font-weight
 /* ---------- reveal ---------- */
 #reveal h2 { font-size: 34px; }
 #reveal h3 { font-size: 21px; margin: 24px 0 8px; }
-#savelog { margin-top: 10px; }
+#savelog { margin: 10px 0; }
 #reveal ul { list-style: none; padding: 0; }
 #reveal li { padding: 7px 0; border-top: 1px solid var(--line); max-width: 62ch; }
 #reveal details { border-top: 1px solid var(--line); padding: 8px 0; max-width: 62ch; }
@@ -157,6 +166,7 @@ dialog .qr { margin: 14px 0; }
   #track { margin-bottom: 20px; }
   .quest { width: 50px; height: 50px; font-size: 24px; }
   .seat { min-height: 62px; padding: 8px 10px; }
+  .seat .mark.next span { display: inline; }
   .seat b { font-size: 17px; } .seat > span { font-size: 14px; }
   #seats { gap: 10px; --cols: 3 !important; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .wide-only { display: block; margin-top: 24px; }

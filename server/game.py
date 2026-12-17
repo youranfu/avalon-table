@@ -46,6 +46,7 @@ class Game:
     shot: int = -1
     winner: str = ""
     reason: str = ""
+    lang: str = "en"                               # what the table speaks: en or zh
 
     @classmethod
     def deal(cls, seats, lady, rng=None):
