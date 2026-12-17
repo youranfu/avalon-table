@@ -37,8 +37,9 @@ const REFUSED = {
   "Cards are still coming in": "还有人没出牌", "You do not hold the Lady of the Lake": "湖中仙女不在你手里",
   "That player has already held the Lady": "这个人已经拿过湖中仙女了", "Look at someone first": "先选一个人查验", "Say good, evil or nothing": "请选择好人、坏人或不公开",
   "You do not hold the dagger": "你不是刺客", "Pick someone on the good side": "请选一个好人阵营的人",
+  "That role isn't at this table": "这一桌没有这个身份", "Wrong number of roles": "身份数量不对",
 };
-const refused = t => L(t, REFUSED[t] || t.replace(/^Pick exactly (\d+) players$/, "要正好选$1个人"));
+const refused = t => L(t, REFUSED[t] || t.replace(/^Pick exactly (\d+) players$/, "要正好选$1个人").replace(/^Pick at most (\d+) evil roles$/, "最多选$1个坏人角色"));
 
 const ROLES_EN = {
   merlin: ["Merlin", "Good. You see evil, except Mordred. Win three quests without evil working out who you are."],
@@ -59,9 +60,20 @@ const ROLES_ZH = {
   minion: ["爪牙", "坏人。别暴露，让三次任务失败。"],
 };
 const role = r => (zh() ? ROLES_ZH : ROLES_EN)[r];
-const LOYALS = { 5: 1, 6: 2, 7: 2, 8: 3, 9: 4, 10: 4 };
-const EVILS = n => n < 7 ? L("Morgana and Mordred (one of them is also the Assassin)", "莫甘娜、莫德雷德（其中一人兼任刺客）")
-  : L("Morgana, Mordred" + (n === 10 ? ", Assassin and a Minion" : " and Assassin"), "莫甘娜、莫德雷德、刺客" + (n === 10 ? "、爪牙" : ""));
+const LOYALS = { 5: 1, 6: 2, 7: 2, 8: 3, 9: 4, 10: 4 }, EVIL_SEATS = { 5: 2, 6: 2, 7: 3, 8: 3, 9: 3, 10: 4 };
+const CHOOSABLE = ["morgana", "mordred", "assassin"]; // evil seats left over are Minions
+const has = r => S.settings.evil.includes(r);
+function evilText(n, evil) {
+  const out = evil.map(r => role(r)[0]), minions = EVIL_SEATS[n] - evil.length;
+  if (minions) out.push(minions > 1 ? L(`${minions} Minions`, `${minions}名爪牙`) : role("minion")[0]);
+  return list(out) + (evil.includes("assassin") ? "" : L(" (one of them also holds the Assassin's dagger)", "（其中一人兼任刺客）"));
+}
+// what a role does depends on which others are in play
+function roleNote(r) {
+  if (r === "merlin" && !has("mordred")) return L("Good. You see every evil player. Win three quests without evil working out who you are.", "好人。你能看到所有坏人。完成三次任务，同时别让坏人认出你。");
+  if (r === "percival" && !has("morgana")) return L("Good. You know who Merlin is. Protect them.", "好人。你知道谁是梅林，保护好梅林。");
+  return role(r)[1];
+}
 
 let info = {}, S = null, version = 0, token = null, ctl = null, running = 0;
 let pick = new Set(), picking = null, stage = "", tab = "reveal", chatKey = "", chatCount = 0;
@@ -154,7 +166,8 @@ async function qr(el, text) {
 
 function drawLobby() {
   show("lobby");
-  const { n, lady } = S.settings, joined = S.lobby.length;
+  const { n, lady, evil } = S.settings, joined = S.lobby.length, full = evil.length >= EVIL_SEATS[n];
+  const picks = ["merlin", "percival", "loyal", ...evil, ...(EVIL_SEATS[n] > evil.length ? ["minion"] : [])];
   $("#lobby").innerHTML = `
     <p class="note">${L("Table code", "桌号")}</p><h1 class="code">${esc(S.code)}</h1>
     <div class="invite"><img class="qr" alt="${L("QR code to join this table", "加入这一桌的二维码")}"><p>${L("Scan to join, or open <b>@</b> and type the code.", "扫码加入，或者打开 <b>@</b> 输入桌号。").replace("@", esc(base().replace(/^https?:\/\//, "")))}</p></div>
@@ -164,13 +177,19 @@ function drawLobby() {
     <h2>${L("Players in total", "总人数")}</h2>
     <div class="segments" id="sizes">${[5, 6, 7, 8, 9, 10].map(k => `<button data-n="${k}" aria-selected="${k === n}" ${k < joined ? "disabled" : ""}>${k}</button>`).join("")}</div>
     <label class="row">${L("Lady of the Lake", "湖中仙女")} <input type="checkbox" id="lady" ${lady ? "checked" : ""}></label>
-    <p class="note">${L(`Good: Merlin, Percival and ${LOYALS[n]} loyal. Evil: ${EVILS(n)}.`, `好人：梅林、派西维尔、${LOYALS[n]}名忠臣。坏人：${EVILS(n)}。`)}${S.llm ? "" : L(" The bots will use stock lines, because no AI key is set.", "没有设置AI密钥，机器人只会说固定的几句话。")}</p>
+    <h2>${L("Evil roles", "坏人角色")}</h2>
+    <div class="segments" id="evil">${CHOOSABLE.map(r => `<button data-r="${r}" aria-pressed="${evil.includes(r)}" ${!evil.includes(r) && full ? "disabled" : ""}>${role(r)[0]}</button>`).join("")}</div>
+    <p class="note">${L(`Good: Merlin, Percival and ${LOYALS[n]} loyal. Evil: ${evilText(n, evil)}.`, `好人：梅林、派西维尔、${LOYALS[n]}名忠臣。坏人：${evilText(n, evil)}。`)}${S.llm ? "" : L(" The bots will use stock lines, because no AI key is set.", "没有设置AI密钥，机器人只会说固定的几句话。")}</p>
+    <label>${L("Your role", "你的身份")}<select id="want"><option value="">${L("Random", "随机")}</option>${picks.map(r => `<option value="${r}" ${S.want === r ? "selected" : ""}>${role(r)[0]}</option>`).join("")}</select></label>
+    <p class="note">${L("Only you see this. If someone else picks the same role, a coin decides.", "只有你自己看得到。如果别人也选了同一个身份，就抛硬币决定。")}</p>
     <button class="main" id="start">${L("Deal the roles", "发身份")}</button>
     <button class="plain" id="other">${L("Use another device for my seat", "换个设备继续")}</button>`;
   qr($("#lobby .qr"), `${base()}/#j=${S.code}`);
   $("#lobby .people").onclick = e => e.target.dataset.out && act("remove", { name: e.target.dataset.out });
   $("#sizes").onclick = e => e.target.dataset.n && act("settings", { n: +e.target.dataset.n, lady: +e.target.dataset.n >= 7 ? $("#lady").checked : $("#lady").checked && lady });
   $("#lady").onchange = e => act("settings", { n, lady: e.target.checked });
+  $("#evil").onclick = e => { const r = e.target.dataset.r; if (r) act("settings", { n, lady, evil: evil.includes(r) ? evil.filter(x => x !== r) : [...evil, r] }); };
+  $("#want").onchange = e => act("want", { role: e.target.value || null });
   $("#start").onclick = e => { e.target.disabled = true; act("start").then(d => { if (!d) e.target.disabled = false; }); };
   $("#other").onclick = otherDevice;
 }
@@ -201,7 +220,7 @@ function draw() {
   show("game");
   const key = [g.phase, g.quest, g.rejects, g.leader, !!g.lady?.peek, S.guessed].join();
   if (key !== stage) { stage = key; pick = new Set(); picking = autoPick(); if (g.phase !== "over") tab = "reveal"; }
-  drawTrack(); drawSeats(); drawChat(); drawTyping(); drawDock();
+  drawTrack(); drawCast(); drawSeats(); drawChat(); drawTyping(); drawDock();
   $("#record").innerHTML = record();
   const over = g.phase === "over";
   $("#tabs").hidden = !over;
@@ -236,6 +255,19 @@ function drawTrack() {
     return `<div class="quest ${cls}" role="img" aria-label="${label}" title="${label}">${d ? (d.success ? "✓" : "✕") : size}${!d && g.two_fails[q] ? "<small>2✕</small>" : ""}</div>`;
   }).join("")}</div>
   <div class="rejects"><div class="pips">${[0, 1, 2, 3, 4].map(i => `<i class="${i < g.rejects ? "x" : ""}"></i>`).join("")}</div>${g.rejects === 4 ? L("Last chance", "最后一次机会") : L("Rejected teams", "连续否决")}</div>`;
+}
+
+// every role in this game, for everyone, all game long
+function drawCast() {
+  const g = G(), k = r => g.cast.filter(x => x === r).length;
+  const name = (r, c) => zh() ? (c > 1 ? `${c}名` : "") + role(r)[0]
+    : (c > 1 ? `${c} ` : "") + ({ loyal: "Loyal", minion: c > 1 ? "Minions" : "Minion" }[r] || role(r)[0]);
+  const side = rs => rs.filter(k).map(r => name(r, k(r))).join(" · ");
+  const html = `<b>${L("In this game", "本局角色")}</b><span class="good">${side(["merlin", "percival", "loyal"])}</span>`
+    + `<span class="bad">${side(["morgana", "mordred", "assassin", "minion"])}</span>`
+    + (k("assassin") ? "" : `<span>${L("one of evil also holds the dagger", "一名坏人兼任刺客")}</span>`);
+  const el = $("#cast");
+  if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
 }
 
 // Who leads now and who leads after them. The server passes the lead on as soon as the votes are counted.
@@ -342,7 +374,10 @@ function drawDock() {
     if (g.dagger === me) { text = L("Good won three quests. Name Merlin and you still win.", "好人完成了三次任务。指认出梅林，你们还能赢。"); acts = btn("shoot", pick.size ? L("Name ", "指认") + nm([...pick][0]) : L("Name Merlin", "指认梅林"), "main", !pick.size); }
     else if (g.evil) { text = L(`${nm(g.dagger)} will name Merlin. Say who you think it is.`, `${nm(g.dagger)}来指认梅林。说说你觉得是谁。`); acts = btn("ready", ready ? L("Take that back", "我再想想") : L("I've had my say", "我说完了"), ready ? "on" : "main"); }
     else text = L("Three quests won. Now evil is trying to name Merlin.", "三次任务成功，坏人正在找梅林。");
-  } else if (g.phase === "over") acts = btn("again", L("Play again", "再来一局"), "main") + btn("setup", L("Change players", "换人/改设置"));
+  } else if (g.phase === "over") {
+    if (S.want) text = L(`Next game you will be ${role(S.want)[0]}, as you picked.`, `下一局你还是自己选的${role(S.want)[0]}。`);
+    acts = btn("again", L("Play again", "再来一局"), "main") + btn("setup", L("Change players", "换人/改设置"));
+  }
   const html = (text ? `<p>${text}</p>` : "") + hold + `<div class="acts">${acts}${more}</div>`;
   const el = $("#dock");
   if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
@@ -401,12 +436,19 @@ function secretHtml(kind) {
   const by = l => Object.keys(g.knows).filter(i => g.knows[i] === l).map(nm), out = [];
   const evil = by("evil"), good = by("good"), pair = by("merlin?");
   if (pair.length) out.push(L(`${list(pair)}: one is Merlin, the other is Morgana.`, `${list(pair)}：一个是梅林，一个是莫甘娜。`));
-  if (by("merlin").length) out.push(L(`${by("merlin")[0]} is Merlin. ${by("morgana")[0]} is Morgana.`, `${by("merlin")[0]}是梅林，${by("morgana")[0]}是莫甘娜。`));
+  if (by("merlin").length) out.push(L(`${by("merlin")[0]} is Merlin.`, `${by("merlin")[0]}是梅林。`));
+  if (by("morgana").length) out.push(L(`${by("morgana")[0]} is Morgana.`, `${by("morgana")[0]}是莫甘娜。`));
   if (evil.length) out.push(L(`${list(evil)} ${evil.length > 1 ? "are" : "is"} evil${g.evil ? ", like you" : ""}.`, `${list(evil)}${g.evil ? "和你一样，" : ""}是坏人。`));
   if (good.length) out.push(L(`${list(good)} ${good.length > 1 ? "are" : "is"} good.`, `${list(good)}是好人。`));
   if (g.evil && g.dagger === g.me && g.role !== "assassin") out.push(L("You also hold the Assassin's dagger: if good wins three quests, you name Merlin.", "你还兼任刺客：如果好人完成三次任务，由你指认梅林。"));
   else if (g.evil && g.dagger !== g.me && g.dagger != null) out.push(L(`${nm(g.dagger)} names Merlin at the end.`, `最后由${nm(g.dagger)}指认梅林。`));
-  return `<h2>${role(g.role)[0]}</h2><p>${role(g.role)[1]}</p>${out.map(x => `<p>${x}</p>`).join("")}`;
+  if (g.evil && evil.length) { // the same order the evil bots keep: the dagger first, then by seat number
+    const order = [g.me, ...Object.keys(g.knows).filter(i => g.knows[i] === "evil").map(Number)].sort((a, b) => (a !== g.dagger) - (b !== g.dagger) || a - b);
+    const who = order.map(i => nm(i) + (i === g.me ? L(" (you)", "（你）") : "")).join(" → "), two = g.two_fails.some(Boolean);
+    out.push(L(`Fail order when you share a quest: ${who}. The first of you on the team decides whether to Fail${two ? " (the first two, on the quest that needs two Fails)" : ""}; the others play Success. The bots keep to it.`,
+      `同车时的出票顺序：${who}。车上排在最前面的人决定出不出失败${two ? "（需要两张失败的那次任务，由前两人决定）" : ""}，其余的人出成功。机器人都会照这个来。`));
+  }
+  return `<h2>${role(g.role)[0]}</h2><p>${roleNote(g.role)}</p>${out.map(x => `<p>${x}</p>`).join("")}`;
 }
 function hideSecret() { $("#secret").hidden = true; $("#secret").innerHTML = ""; }
 const holder = t => t.closest?.("#role, .hold");

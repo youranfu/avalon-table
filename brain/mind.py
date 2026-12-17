@@ -32,16 +32,24 @@ def fails_needed(n, quest):
     return 2 if n >= 7 and quest == 3 else 1
 
 
+def specials(roles):
+    """The non-loyal roles in play, in a fixed order. Tables choose their evil roles, so this varies."""
+    return tuple(sorted(ROLE_CODE[x] if isinstance(x, str) else int(x) for x in roles if (ROLE_CODE.get(x, x) != L)))
+
+
 class Worlds:
-    def __init__(self, n):
-        sp = SPECIALS[n]
+    def __init__(self, n, sp=None):
+        sp = list(sp or SPECIALS[n])
         seats = np.array(list(itertools.permutations(range(n), len(sp))), dtype=np.int8)
-        if sp.count(E) == 2:
-            seats = seats[seats[:, -2] < seats[:, -1]]
+        for code in set(sp):  # two Minions swapped are the same world, so keep one order
+            at = [j for j, x in enumerate(sp) if x == code]
+            for a, b in zip(at, at[1:]):
+                seats = seats[seats[:, a] < seats[:, b]]
         role = np.zeros((len(seats), n), dtype=np.int8)
         for j, r in enumerate(sp):
             role[np.arange(len(seats)), seats[:, j]] = r
-        self.n, self.role = n, role
+        self.n, self.role, self.sp = n, role, tuple(sp)
+        self.mordred = D in sp
         self.evil = role >= G
         self.visible = self.evil & (role != D)  # the evil Merlin can see
         self.cls = CLASS_OF[role].astype(np.int8)
@@ -50,9 +58,9 @@ class Worlds:
         self.pair = (role == M) | (role == G)  # the two Percival sees
 
 
-@lru_cache(maxsize=None)
-def worlds(n):
-    return Worlds(n)
+@lru_cache(maxsize=4)  # a big table's worlds take tens of megabytes, so keep only a few sets around
+def worlds(n, sp=None):
+    return Worlds(n, tuple(sp) if sp else tuple(SPECIALS[n]))  # the order fixes how worlds are numbered
 
 
 @lru_cache(maxsize=None)
@@ -61,12 +69,12 @@ def teams(n, k):
 
 
 @lru_cache(maxsize=None)
-def team_counts(n, k):
+def team_counts(n, k, mordred=True):
     """How many teams show each (leader on team, other evil count), given the leader's class."""
     out = np.ones((5, 2, 3))
     for c in range(5):
         evil = EVIL_COUNT[n] - (1 if c >= 3 else 0)
-        if c == 2:
+        if c == 2 and mordred:
             evil -= 1  # Merlin cannot see Mordred
         good = n - 1 - evil
         for on in (0, 1):
@@ -142,7 +150,7 @@ class Knobs:
     """Strength of each motive. Tuned in eval/simulate.py."""
     heat = .08          # randomness of choices
     evil_hide = .8      # evil avoids looking evil
-    patience = 2.       # extra caution about playing Fail, on top of evil_hide
+    patience = 1.6      # extra caution about playing Fail, on top of evil_hide (7 to 10 seats: 20% lower since the Fail order)
     merlin_hide = .4    # Merlin avoids looking like Merlin
     morgana_bait = .35  # Morgana tries to look like Merlin
     lead_self = .12     # leaders like to be on their own team
@@ -154,8 +162,8 @@ class Knobs:
     hush = .1           # Lady of the Lake holder keeps the answer private
     whim = .15          # chance per bot per quest of playing against its own judgement
     # overrides by table size: evil is bolder at small tables, and held back where it would win too often
-    BY_SIZE = {5: dict(patience=1.2), 6: dict(patience=1.2), 8: dict(patience=4., heat=.065, whim=.12),
-               10: dict(patience=4., heat=.065, whim=.12)}
+    BY_SIZE = {5: dict(patience=1.2), 6: dict(patience=1.2), 8: dict(patience=3.2, heat=.065, whim=.12),
+               10: dict(patience=3.2, heat=.065, whim=.12)}
 
     def __init__(self, n=None, **kw):
         for k, v in {**self.BY_SIZE.get(n, {}), **kw}.items():
@@ -172,11 +180,12 @@ class Mind:
 
     def __init__(self, roles, model=None, knobs=None, rng=None):
         self.n = n = len(roles)
-        self.w = w = worlds(n)
+        self.truth = r = np.array([ROLE_CODE[x] if isinstance(x, str) else x for x in roles])
+        self.sp = specials(r)
+        self.w = w = worlds(n, self.sp)
         self.model = model or Model.load(n)
         self.k = knobs or Knobs(n)
         self.rng = rng or np.random.default_rng()
-        self.truth = r = np.array([ROLE_CODE[x] if isinstance(x, str) else x for x in roles])
         self.su = self.fa = self.rej = 0
         W = len(w.role)
         self.ll_seat = np.zeros((n, W))   # evidence from each seat's own actions
@@ -188,6 +197,7 @@ class Mind:
         self.said = {}                    # seat -> vote it announced for the current team
         self.leader = -1                  # whoever proposed the current team; they lean towards backing it
         self.lady_claim = [None] * n
+        self.dagger = None                # who names Merlin; evil knows, so it can head their Fail order
         evil, vis = r >= G, (r >= G) & (r != D)
         self.evil_known = (w.evil == evil).all(1)       # worlds consistent with what evil knows
         self.merlin_known = (w.visible == vis).all(1)   # ... with what Merlin sees
@@ -204,12 +214,13 @@ class Mind:
 
     def __getstate__(self):
         d = self.__dict__.copy()
-        d.pop("w")  # rebuilt on load; it is the same for every game of this size
+        d.pop("w")  # rebuilt on load; it is the same for every game with these roles
         return d
 
     def __setstate__(self, d):
         self.__dict__.update(d)
-        self.w = worlds(self.n)
+        self.sp = d.get("sp") or tuple(SPECIALS[self.n])  # saved before tables chose their roles: the old numbering
+        self.w = worlds(self.n, self.sp)
 
     # ---------- beliefs ----------
     @property
@@ -390,7 +401,7 @@ class Mind:
     def _lead_loglik(self, s, team, b):
         on, cls = int(s in team), self.w.cls[:, s]
         oth = self._others(s, team)
-        cnt = team_counts(self.n, len(team))[cls, on, oth]
+        cnt = team_counts(self.n, len(team), self.w.mordred)[cls, on, oth]
         return np.log(np.clip(self.model.lead[cls, b, on, oth], 1e-3, 1) / cnt)
 
     def approve_logit(self, s, team):
@@ -426,16 +437,26 @@ class Mind:
         off = [x for x in range(self.n) if x not in team]
         return z - self.k.persuade * float(self.pull[s, list(team)].sum() - .5 * self.pull[s, off].sum())
 
+    def fail_order(self, team):
+        """Evil on this team in the order they agreed for playing Fail: the dagger first, then by seat number.
+        Every evil player can work this out, since evil know each other and who holds the dagger, but not each other's roles."""
+        d = self.__dict__.get("dagger")  # games saved before the order existed go by seat number alone
+        return sorted((x for x in team if self.is_evil(x)), key=lambda x: (x != d, x))
+
     def card(self, s, team):
-        """True = play Fail."""
+        """True = play Fail. Only the first evil in the Fail order decides (the first two on a two-Fail quest);
+        the rest play Success, so evil never shows its numbers with a needless second Fail."""
         if not self.is_evil(s):
             return False
         need = fails_needed(self.n, self.quest)
-        pals = sum(1 for x in team if x != s and self.is_evil(x))
-        if pals + 1 < need:
+        order = self.fail_order(team)
+        if len(order) < need:
             return bool(self.rng.random() < self.k.odd_fail)  # can't sink the quest; now and then, a red herring
         if self.fa == 2:
             return True   # this card can win the game
+        if order.index(s) >= need:
+            return False  # a partner ahead in the order carries the Fail
+        pals = need - 1   # the others who share the decision
         ctx = quest_ctx(self.quest, self.su, self.fa)
         row = self.model.fail[ctx, pals + 1]
         rate = float(row @ np.arange(5)) / (pals + 1)

@@ -488,3 +488,151 @@ def test_every_refused_move_has_a_chinese_version():
         for text in re.findall(r'(?:RuleError|HTTPException)\((?:\d+, )?"([^"]+)"\)', (root / f).read_text()):
             assert f'"{text}": "' in page, text
 
+
+
+# ---------- tables that choose their evil roles, and players who choose their own ----------
+from brain.mind import D, E, P, SPECIALS, specials  # noqa: E402
+from server.game import default_evil, role_set  # noqa: E402
+
+
+@pytest.mark.parametrize("n", range(5, 11))
+def test_usual_roles_unchanged(n):
+    assert sorted(role_set(n)) == sorted(ROLE_SETS[n]) and role_set(n, default_evil(n)) == role_set(n)
+
+
+def test_chosen_evil_roles():
+    assert sorted(role_set(7, ["morgana", "assassin"])) == sorted(
+        ["merlin", "percival", "loyal", "loyal", "morgana", "assassin", "minion"])
+    assert role_set(10, ["assassin"]).count("minion") == 3
+    with pytest.raises(RuleError):
+        role_set(5, ["morgana", "mordred", "assassin"])  # only two evil seats at five
+    for seed in range(20):
+        g = Game.deal([Seat(f"P{i}", human=False) for i in range(7)], False, random.Random(seed),
+                      roles=role_set(7, ["morgana", "assassin"]))
+        assert sum(g.is_evil(i) for i in range(7)) == 3 and g.seats[g.dagger].role == "assassin"
+        assert g.in_play("minion") and not g.in_play("mordred")
+        g = Game.deal([Seat(f"P{i}", human=False) for i in range(7)], False, random.Random(seed),
+                      roles=role_set(7, ["mordred"]))
+        assert g.is_evil(g.dagger)  # no Assassin: an evil seat still holds the dagger
+
+
+def test_merlin_and_percival_without_mordred_and_morgana():
+    g = Game.deal([Seat(f"P{i}", human=False) for i in range(8)], False, random.Random(3), roles=role_set(8, ["assassin"]))
+    who = {s.role: i for i, s in enumerate(g.seats)}
+    evil = {i for i in range(8) if g.is_evil(i)}
+    assert set(g.knows(who["merlin"])) == evil  # nobody hides from Merlin
+    assert g.knows(who["percival"]) == {who["merlin"]: "merlin"}  # nobody to mistake for Merlin
+    m = Mind([s.role for s in g.seats])
+    assert m.w.sp == specials([s.role for s in g.seats]) and not m.w.mordred
+    assert (m.w.evil[m.mask[who["merlin"]]] == (m.truth >= G)).all()  # Merlin is sure who is evil
+    pm = m.w.role[m.mask[who["percival"]]]
+    assert (pm[:, who["merlin"]] == M).all()
+    rules = talk.rules(g)
+    assert "every evil player" in rules and "Percival knows who Merlin is" in rules and "Mordred" not in rules
+    assert "Evil roles at this table: Assassin, 2 Minions." in rules
+
+
+@pytest.mark.parametrize("n,evil", [(5, ["morgana", "assassin"]), (7, ["mordred", "assassin"]), (10, ["morgana"])])
+def test_chosen_roles_play_to_the_end(n, evil):
+    async def go():
+        r = Room("PICK", LLM(token=""), dict(n=n, lady=n >= 7, evil=evil), speed=0)
+        r.save = r.write_log = lambda: None
+        tok = r.join("Ann")
+        r.start()
+        assert sorted(r.game.dealt) == sorted(role_set(n, evil)) and r.mind.w.sp == specials(r.game.dealt)
+        await asyncio.wait_for(drive(r, [tok]), 90)
+        assert r.game.phase == "over" and r.view(tok)["reveal"]["plans"]
+    asyncio.run(go())
+
+
+def test_players_pick_their_roles_in_private():
+    asyncio.run(_picks())
+
+
+async def _picks():
+    r = Room("WANT", LLM(token=""), dict(n=7, lady=True), speed=0)
+    r.save = r.write_log = lambda: None
+    ann, bo = r.join("Ann"), r.join("Bo")
+    r.act(ann, "want", dict(role="merlin"))
+    with pytest.raises(RuleError):
+        r.act(bo, "want", dict(role="minion"))  # the usual seven has no Minion
+    assert r.view(ann)["want"] == "merlin" and r.view(bo)["want"] is None
+    assert "merlin" not in json.dumps(r.view(bo))  # Bo can't see what Ann picked
+    r.act(bo, "want", dict(role="merlin"))       # accepted: refusing would tell Bo who picked it
+    got = []
+    for _ in range(30):
+        r.game = None
+        r.start()
+        r.task.cancel()
+        roles = [r.game.seats[r.seat_of(t)].role for t in (ann, bo)]
+        assert roles.count("merlin") == 1  # a coin decides, and the other is dealt at random
+        got.append(roles[0] == "merlin")
+    assert 0 < sum(got) < 30
+    r.game = None
+    r.act(bo, "want", dict(role="mordred"))
+    r.act(ann, "want", dict(role=None))
+    r.start()
+    r.task.cancel()
+    assert r.game.seats[r.seat_of(bo)].role == "mordred"
+
+
+def test_role_settings_follow_the_table():
+    async def go():
+        r = Room("SETS", LLM(token=""), dict(n=7, lady=True), speed=0)
+        r.save = r.write_log = lambda: None
+        ann = r.join("Ann")
+        assert r.view(ann)["settings"]["evil"] == ["morgana", "mordred", "assassin"]
+        r.act(ann, "settings", dict(n=5, lady=False))
+        assert r.view(ann)["settings"]["evil"] == ["morgana", "mordred"]   # the usual roles for five
+        r.act(ann, "settings", dict(n=7, lady=True))
+        assert r.view(ann)["settings"]["evil"] == ["morgana", "mordred", "assassin"]
+        r.act(ann, "settings", dict(n=7, lady=True, evil=["assassin", "morgana"]))
+        r.act(ann, "want", dict(role="minion"))
+        r.act(ann, "settings", dict(n=8, lady=True))
+        assert r.view(ann)["settings"]["evil"] == ["morgana", "assassin"]  # a chosen set stays when it fits
+        with pytest.raises(RuleError):
+            r.act(ann, "settings", dict(n=5, lady=True, evil=["morgana", "mordred", "assassin"]))
+        r.act(ann, "settings", dict(n=8, lady=True, evil=["morgana", "mordred", "assassin"]))
+        assert r.view(ann)["want"] is None  # no Minion any more, so the pick goes back to random
+    asyncio.run(go())
+
+
+def test_games_saved_before_role_choice_still_load():
+    g = deal(7)
+    m = Mind([s.role for s in g.seats])
+    d = m.__getstate__()
+    d.pop("sp")
+    old = Mind.__new__(Mind)
+    old.__setstate__(d)
+    assert old.w.sp == tuple(SPECIALS[7]) and len(old.w.role) == len(old.ll_quest)
+    g.__dict__.pop("cast")
+    assert g.dealt == sorted(ROLE_SETS[7]) and g.in_play("mordred")
+
+
+def test_fail_order():
+    """Evil bots on one quest agree who plays Fail: the dagger first, then by seat number. The first still may pass."""
+    roles = ["loyal", "morgana", "merlin", "assassin", "mordred", "percival", "loyal"]
+    m = Mind(roles, rng=np.random.default_rng(0))
+    m.dagger = 3
+    assert m.fail_order([1, 3, 6]) == [3, 1] and m.fail_order([1, 4, 0]) == [1, 4]
+    first = [m.card(3, [1, 3, 6]) for _ in range(300)]
+    assert not any(m.card(1, [1, 3, 6]) for _ in range(300))  # Morgana leaves it to the dagger
+    assert 0 < sum(first) < 300                                # who still can't be counted on
+    m.su, m.fa = 2, 1                                          # quest 4 at seven needs two Fails
+    assert any(m.card(1, [1, 3, 5, 6]) for _ in range(300)) and not any(m.card(4, [1, 3, 4, 6]) for _ in range(300))
+    m.su, m.fa = 0, 2
+    assert m.card(1, [1, 3, 6]) and m.card(3, [1, 3, 6])     # a Fail that wins the game: everyone plays it
+
+
+def test_no_needless_second_fail():
+    from eval.simulate import play
+    from brain.mind import Knobs, Model
+    rng = np.random.default_rng(4)
+    for n in (6, 8):
+        model, knobs, doubles = Model.load(n), Knobs(n), 0
+        for _ in range(25):
+            g = play(model, knobs, rng, True)
+            ev = np.array(g["roles"]) >= G
+            doubles += sum(k > 1 for q, su, fa, team, k in g["quests"] if fa < 2 and ev[team].sum() >= 2
+                           and k > (2 if n >= 7 and q == 3 else 1))
+        assert doubles == 0

@@ -1,8 +1,10 @@
 """Plays a whole game in real browser windows: one phone, one laptop. Needs Google Chrome and playwright.
 
   python tests/browser_game.py 7 http://localhost:8100 shots/ [passphrase] [zh]
+  EVIL=morgana,assassin PICK=percival ...  sets the table's evil roles and the phone player's own pick
 """
 import json
+import os
 import random
 import re
 import sys
@@ -15,11 +17,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from brain.plans import PERSONAS  # noqa: E402
 
 seats, url = int(sys.argv[1]), sys.argv[2]
-out = Path(sys.argv[3]) if len(sys.argv) > 3 else None
+out = Path(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else None  # "" means no screenshots
 passphrase = sys.argv[4] if len(sys.argv) > 4 else ""
 zh = sys.argv[5:] == ["zh"]
 VOTE, READY = ("可以投票了", ("可以投票了", "继续", "我说完了")) if zh else ("Ready to vote", ("Ready to vote", "Continue", "I've had my say"))
 NAMES = {p["name"] for p in PERSONAS} | {"Ann", "Bo"}
+EVIL, PICK = os.environ.get("EVIL"), os.environ.get("PICK")
+ROLE = (dict(merlin="梅林", percival="派西维尔", loyal="忠臣", morgana="莫甘娜", mordred="莫德雷德", assassin="刺客", minion="爪牙") if zh else
+        dict(merlin="Merlin", percival="Percival", loyal="Loyal", morgana="Morgana", mordred="Mordred", assassin="Assassin", minion="Minion"))
 rng, shots = random.Random(3), set()
 
 
@@ -56,6 +61,7 @@ def check_secret(page):
     shown = page.locator("#secret").evaluate("e => [...e.querySelectorAll('.num')].map(x => [x.textContent, x.nextSibling.textContent])")
     for n, rest in shown:
         assert n in seats and rest.startswith(seats[n]), f"role panel says {n} {rest[:12]}, but seat {n} is {seats.get(n)}"
+    assert "undefined" not in page.locator("#secret").inner_text()
     return len(shown)
 
 
@@ -123,14 +129,38 @@ with sync_playwright() as p:
     mac.wait_for_selector("text=Bo")
     mac.click(f'#sizes [data-n="{seats}"]')
     mac.wait_for_selector(f'#sizes [data-n="{seats}"][aria-selected=true]')
+    if EVIL is not None:
+        chosen = set(filter(None, EVIL.split(",")))
+        for r in sorted({"morgana", "mordred", "assassin"}, key=lambda r: r in chosen):  # take away before adding
+            on = mac.get_attribute(f'#evil [data-r="{r}"]', "aria-pressed") == "true"
+            if on != (r in chosen):
+                mac.click(f'#evil [data-r="{r}"]')
+                mac.wait_for_selector(f'#evil [data-r="{r}"][aria-pressed={str(not on).lower()}]')
+        phone.wait_for_function("n => document.querySelectorAll('#evil [aria-pressed=true]').length === n", arg=len(chosen))
+    if PICK:
+        phone.select_option("#want", PICK)
+        phone.wait_for_selector(f'#want option[value="{PICK}"][selected]', state="attached")
+        assert not mac.locator('#want option[selected]:not([value=""])').count(), "the other player can see a pick"
     mac.wait_for_timeout(500)
     shot(mac, "mac", "lobby"), shot(phone, "phone", "lobby")
     mac.click("#start")
     phone.wait_for_selector("#seats .seat")
+    cast = mac.locator("#cast").inner_text()
+    for r in (set(filter(None, EVIL.split(","))) if EVIL is not None else set()) | {"merlin", "percival"}:
+        assert ROLE[r] in cast, f"the banner leaves out {r}: {cast}"
+    if EVIL is not None:
+        for r in {"morgana", "mordred", "assassin"} - set(EVIL.split(",")):
+            assert ROLE[r] not in mac.locator("#cast .bad").inner_text(), f"the banner shows {r}, which isn't in play: {cast}"
+    print("banner:", cast.replace("\n", " | "))
     box = phone.locator("#role").bounding_box()
     phone.mouse.move(box["x"] + 10, box["y"] + 10)
     phone.mouse.down()
     assert phone.locator("#secret").is_visible()
+    if PICK:
+        got = phone.locator("#secret h2").inner_text()
+        assert got.startswith(ROLE[PICK]), f"picked {PICK} but was dealt {got}"
+        print("role panel:", phone.locator("#secret").inner_text().replace("\n", " "))
+    check_secret(phone)
     shot(phone, "phone", "role")
     phone.mouse.up()
     mac.hover("#role")

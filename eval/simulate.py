@@ -14,16 +14,25 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from brain.mind import (CLASS_OF, E, G, L, M, NEG, P, PARAMS, SPECIALS, TEAM_SIZE, Knobs, Mind, Model,  # noqa: E402
-                        fails_needed, norm, quest_ctx, worlds)
+from brain.mind import (CLASS_OF, E, G, L, M, NEG, P, PARAMS, ROLE_CODE, SPECIALS, TEAM_SIZE, Knobs, Mind,  # noqa: E402
+                        Model, fails_needed, norm, quest_ctx, specials, worlds)
 from brain.plans import draw_plan  # noqa: E402
+from server.game import role_set  # noqa: E402
 
 
-def play(model, knobs, rng, lady):
+def lineup(n, evil=None):
+    """Special roles for a table of n; evil names the chosen evil roles, as a table would."""
+    return list(SPECIALS[n]) if evil is None else [ROLE_CODE[r] for r in role_set(n, evil) if r != "loyal"]
+
+
+def play(model, knobs, rng, lady, sp=None):
     n = model.n
-    roles = np.array(SPECIALS[n] + [L] * (n - len(SPECIALS[n])))
+    sp = sp or SPECIALS[n]
+    roles = np.array(list(sp) + [L] * (n - len(sp)))
     rng.shuffle(roles)
     mind = Mind(list(roles), model, knobs, rng)
+    plain = np.flatnonzero(roles == E)  # the Assassin, if there is one (a Minion shares the code, so either will do)
+    mind.dagger = int(rng.choice(plain if len(plain) else np.flatnonzero(roles >= G)))
     mind.heat = rng.uniform(.7, 1.3, n)
     leader = int(rng.integers(n))
     holder, past = (leader - 1) % n, [(leader - 1) % n]
@@ -69,14 +78,14 @@ def play(model, knobs, rng, lady):
 
 
 def _chunk(a):
-    model, knobs, lady, count, seed = a
+    model, knobs, lady, count, seed, sp = a
     rng = np.random.default_rng(seed)
-    return [play(model, knobs, rng, lady) for _ in range(count)]
+    return [play(model, knobs, rng, lady, sp) for _ in range(count)]
 
 
-def batch(pool, model, knobs, games, seed, lady):
+def batch(pool, model, knobs, games, seed, lady, sp=None):
     size = max(1, min(25, games // (os.cpu_count() or 4)))
-    jobs = [(model, knobs, lady, size, seed * 100003 + i) for i in range(-(-games // size))]
+    jobs = [(model, knobs, lady, size, seed * 100003 + i, sp) for i in range(-(-games // size))]
     return [g for c in pool.imap_unordered(_chunk, jobs) for g in c]
 
 
@@ -132,8 +141,9 @@ def auc(pos, neg):
 def _observe(a):
     """An observer who has studied these bots reads games with and without behaviour evidence."""
     model, recs = a
-    w, n, out = worlds(model.n), model.n, []
+    n, out = model.n, []
     reader = Mind([int(x) for x in recs[0]["roles"]], model)
+    w = reader.w  # every game in a run has the same roles
     for g in recs:
         r, lq, lb, snap = np.array(g["roles"]), np.zeros(len(w.role)), np.zeros(len(w.role)), None
         for q, su, fa, team, k in g["quests"]:
@@ -157,7 +167,7 @@ def _observe(a):
         ev = (w.evil == (r >= G)).all(1)
         pm = norm(np.where(ev, lq + lb, NEG)) @ (w.role == M)
         pair = np.where((r == M) | (r == G))[0]
-        per = int(np.where(r == P)[0][0])
+        per = int(np.where(r == P)[0][0])  # Percival always plays
         mk = (w.role[:, per] == P) & (w.pair == ((r == M) | (r == G))).all(1)
         pp = norm(np.where(mk, lq + lb, NEG)) @ (w.role == M)
         out.append((r, snap, bool(r[int(np.argmax(pm))] == M), bool(r[pair[int(np.argmax(pp[pair]))]] == M), g["su"] == 3))
@@ -198,7 +208,8 @@ def features(g, quests=3):
     for i, v in enumerate(V):
         votes[i // n, v[1]] = v[4]
     agree = np.array([[np.mean(votes[:, a] == votes[:, b]) if len(votes) else .5 for b in range(n)] for a in range(n)])
-    w, logic = worlds(n), np.zeros(len(worlds(n).role))
+    w = worlds(n, specials(r))
+    logic = np.zeros(len(w.role))
     for q, su, fa, team, k in Q:
         ne = w.evil_i[:, team].sum(1)
         logic += np.where(ne >= k, -.7 * (ne > 0) * (k == 0), NEG)
@@ -293,32 +304,43 @@ def show(tag, s, c=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["tune", "test"])
+    ap.add_argument("mode", choices=["tune", "test", "refit"], help="refit relearns only how many Fails teams show")
     ap.add_argument("seats", type=int)
     ap.add_argument("--games", type=int, default=3000)
     ap.add_argument("--rounds", type=int, default=10)
     ap.add_argument("--start", type=int, help="start from another table size's behaviour")
     ap.add_argument("--no-save", action="store_true")
     ap.add_argument("--set", nargs="*", default=[], help="knob=value")
+    ap.add_argument("--evil", help="evil roles in play, e.g. morgana,assassin (the rest are Minions)")
     a = ap.parse_args()
     knobs = Knobs(a.seats, **{k: float(v) for k, v in (x.split("=") for x in a.set)})
     lady, n, t0 = a.seats >= 7, a.seats, time.time()
+    sp = lineup(n, a.evil.split(",") if a.evil else None)
+    if a.evil and a.mode == "tune":
+        raise SystemExit("tune learns the usual roles; test other roles against them")
     with Pool() as pool:
-        model = Model.load(n) if a.mode == "test" else Model(n)
+        model = Model.load(n) if a.mode in ("test", "refit") else Model(n)
         if a.start:
             src = Model.load(a.start)
             model.vote, model.lead, model.win = src.vote, src.lead, src.win
             model.own = src.own
+        if a.mode == "refit":
+            fail = _count(batch(pool, model, knobs, a.games, 77, lady, sp), n)[3]
+            model.fail = fail + 6 * model.fail
+            model.fail /= np.maximum(model.fail.sum(-1, keepdims=True), 1e-9)
+            model.save(PARAMS / f"seats{n}.json")
+            print(f"[{n}] refit the Fail counts from {a.games} games", flush=True)
+            return
         if a.mode == "tune":
             for i in range(a.rounds):
-                recs = batch(pool, model, knobs, a.games, i + 1, lady)
+                recs = batch(pool, model, knobs, a.games, i + 1, lady, sp)
                 show(f"[{n}] round {i + 1} {time.time() - t0:.0f}s", summary(recs, n))
                 model = learn(recs, model, max(.2, 1 / (i + 1.5)))
             if not a.no_save:
                 model.save(PARAMS / f"seats{n}.json")
-        recs = batch(pool, model, knobs, a.games, 999, lady)
+        recs = batch(pool, model, knobs, a.games, 999, lady, sp)
         s = summary(recs, n)
-        show(f"[{n}] FINAL {' '.join(a.set)}", s, crack(pool, recs, model))
+        show(f"[{n}] FINAL {a.evil or ''} {' '.join(a.set)}", s, crack(pool, recs, model))
         d = detective(recs)
         print(f"   independent detective after quest 3: official evidence {d[0]:.3f}, with behaviour {d[1]:.3f} | top tells: {d[2]}")
         print("   solo Fail rate by (quest, successes, fails):", s["solo"])

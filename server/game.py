@@ -13,6 +13,21 @@ ROLE_SETS = {
     10: ["merlin", "percival", "loyal", "loyal", "loyal", "loyal", "morgana", "mordred", "assassin", "minion"],
 }
 EVIL = {"morgana", "mordred", "assassin", "minion"}
+CHOOSABLE = ("morgana", "mordred", "assassin")  # evil roles a table can switch on; other evil seats are Minions
+EVIL_SEATS = {5: 2, 6: 2, 7: 3, 8: 3, 9: 3, 10: 4}
+
+
+def default_evil(n):
+    return list(CHOOSABLE[:EVIL_SEATS[n]])
+
+
+def role_set(n, evil=None):
+    """All roles at a table of n with these evil roles switched on. Merlin and Percival are always in."""
+    evil = [x for x in CHOOSABLE if x in (default_evil(n) if evil is None else evil)]
+    if len(evil) > EVIL_SEATS[n]:
+        raise RuleError(f"Pick at most {EVIL_SEATS[n]} evil roles")
+    good = ["merlin", "percival"] + ["loyal"] * (n - EVIL_SEATS[n] - 2)
+    return good + evil + ["minion"] * (EVIL_SEATS[n] - len(evil))
 LADY_AFTER = (1, 2, 3)  # quests 2, 3 and 4
 
 
@@ -47,18 +62,38 @@ class Game:
     winner: str = ""
     reason: str = ""
     lang: str = "en"                               # what the table speaks: en or zh
+    cast: list = field(default_factory=list)       # every role dealt, as everyone is told; not who has which
+
+    @property
+    def dealt(self):
+        return self.__dict__.get("cast") or sorted(ROLE_SETS[self.n])  # games saved before tables chose roles
+
+    def in_play(self, role):
+        return role in self.dealt
 
     @classmethod
-    def deal(cls, seats, lady, rng=None):
+    def deal(cls, seats, lady, rng=None, roles=None, wants=None):
+        """wants: seat -> role that player picked for themselves. When two want the one role, a coin decides,
+        and the other is dealt at random like everyone else."""
         rng = rng or random.SystemRandom()
         n = len(seats)
         if n not in ROLE_SETS:
             raise RuleError("Avalon needs 5 to 10 players")
-        roles = ROLE_SETS[n][:]
-        rng.shuffle(roles)
-        for s, r in zip(seats, roles):
-            s.role = r
-        g = cls(seats=seats, lady=lady, leader=rng.randrange(n))
+        left, got = list(roles or ROLE_SETS[n]), set()
+        if len(left) != n:
+            raise RuleError("Wrong number of roles")
+        picks = list((wants or {}).items())
+        rng.shuffle(picks)
+        for i, r in picks:
+            if r in left:
+                left.remove(r)
+                seats[i].role = r
+                got.add(i)
+        rng.shuffle(left)
+        for i, s in enumerate(seats):
+            if i not in got:
+                s.role = left.pop()
+        g = cls(seats=seats, lady=lady, leader=rng.randrange(n), cast=sorted(roles or ROLE_SETS[n]))
         evil = [i for i in range(n) if g.is_evil(i)]
         # with two evil seats there is no room for a separate Assassin, so one of them holds the dagger
         g.dagger = next((i for i in evil if seats[i].role == "assassin"), None)
@@ -225,7 +260,7 @@ class Game:
             if r == "merlin" and s.role in EVIL and s.role != "mordred":
                 out[i] = "evil"
             elif r == "percival" and s.role in ("merlin", "morgana"):
-                out[i] = "merlin?"
+                out[i] = "merlin?" if self.in_play("morgana") else "merlin"  # no Morgana: no doubt
             elif r in EVIL and s.role in EVIL:
                 out[i] = "evil"
         for e in self.lady_log:
@@ -243,7 +278,7 @@ class Game:
         seat = self.seats[me]
         last = self.lady_log[-1] if self.lady_log else None
         return dict(
-            me=me, role=seat.role, evil=self.is_evil(me), knows=self.knows(me), phase=self.phase, n=self.n,
+            me=me, role=seat.role, evil=self.is_evil(me), knows=self.knows(me), phase=self.phase, n=self.n, cast=self.dealt,
             seats=[dict(name=s.name, human=s.human,
                         role=s.role if over or i == me else None,
                         evil=self.is_evil(i) if evil_open else None) for i, s in enumerate(self.seats)],

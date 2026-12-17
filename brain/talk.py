@@ -16,15 +16,21 @@ from .plans import gist_zh
 RULES = """The Resistance: Avalon. Loyal players want 3 quests to succeed, evil players want 3 to fail. Each round a leader \
 proposes a team and everyone votes; a majority sends it. Players on the quest secretly play Success or Fail, and only \
 evil can play Fail. One Fail sinks a quest{two}. Five rejected teams in a row hand evil the game. Merlin is loyal and \
-secretly knows most of the evil players; if loyal side wins 3 quests, evil names one player, and if that is Merlin, evil \
-wins instead. Percival sees two players, Merlin and Morgana, without knowing which is which."""
+secretly knows {merlin}; if loyal side wins 3 quests, evil names one player, and if that is Merlin, evil \
+wins instead. {percival} Evil roles at this table: {evil}."""
 
 
 def rules(g):
     two = ", except quest 4, which needs two Fails to sink" if g.n >= 7 else ""
     lady = (" After quests 2, 3 and 4 the holder of the Lady of the Lake privately checks one player's side and may "
             "tell the table anything about it, true or not.") if g.lady else ""
-    return RULES.format(two=two) + lady
+    evil = ", ".join(r.capitalize() for r in ("morgana", "mordred", "assassin") if g.in_play(r))
+    minions = g.dealt.count("minion")
+    evil += (", " if evil else "") + (f"{minions} Minion{'s' if minions > 1 else ''}" if minions else "")
+    return RULES.format(
+        two=two, evil=evil, merlin="most of the evil players (all but Mordred)" if g.in_play("mordred") else "every evil player",
+        percival="Percival sees two players, Merlin and Morgana, without knowing which is which." if g.in_play("morgana")
+        else "Percival knows who Merlin is.") + lady
 
 
 def tag(g, i):
@@ -413,7 +419,7 @@ async def name_merlin(llm, meter, g, s, chat):
     ideas = [f"Quest {p['quest'] + 1}: {tag(g, s)} was the first to suggest {names(g, p['team'])}, before {tag(g, p['leader'])} "
              "proposed that team." for p, s in ((g.proposals[k], s) for k, s in first_ideas(g, chat))]
     system = f"""You advise the evil team in Avalon at the moment they must name Merlin. {rules(g)}
-Merlin saw every evil player except Mordred. Look for a loyal player whose votes and hints fit that exact knowledge, \
+Merlin saw {"every evil player except Mordred" if hidden is not None else "every evil player"}. Look for a loyal player whose votes and hints fit that exact knowledge, \
 including anyone who tried to hide it. Percival may be acting as a decoy.
 Credit a team to whoever suggested it first. A leader who proposes a team someone else had already named may only be \
 agreeing, so that proposal says little about the leader and more about the one who thought of it. A vote that most of the \

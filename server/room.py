@@ -17,7 +17,7 @@ from brain.llm import VOICES
 from brain.mind import Mind
 from brain.plans import PERSONAS, draw_plan
 
-from .game import Game, RuleError, Seat
+from .game import CHOOSABLE, EVIL_SEATS, Game, RuleError, Seat, default_evil, role_set
 
 log = logging.getLogger("avalon.room")
 DATA = Path(__file__).resolve().parent.parent / "data"
@@ -104,6 +104,10 @@ class Room:
                               kind=kind))
 
     @property
+    def evil(self):
+        return self.settings.get("evil") or default_evil(self.settings["n"])
+
+    @property
     def lang(self):
         return self.settings.get("lang", "en")
 
@@ -157,6 +161,17 @@ class Room:
             p["seat"] = None
         self.bump()
 
+    def want(self, token, role):
+        """A player picks their own role for the next deal, or None for random. Nobody else is told."""
+        if self.game and self.game.phase != "over":
+            raise RuleError("Finish this game first")
+        me = next(p for p in self.players if secrets.compare_digest(p["token"], token))
+        # Two players may pick the same role: refusing the second would tell them who has it. The deal settles it.
+        if role and role not in role_set(self.settings["n"], self.settings.get("evil")):
+            raise RuleError("That role isn't at this table")
+        me["want"] = role or None
+        self.bump()
+
     def remove(self, token, name):
         if self.game:
             raise RuleError("Go back to the setup page first")
@@ -178,12 +193,15 @@ class Room:
         people = rng.sample(PERSONAS, n - len(self.players))
         seats = [(p["name"], p) for p in self.players] + [(p["name"], None) for p in people]
         rng.shuffle(seats)
-        self.game = g = Game.deal([Seat(nm, human=pl is not None) for nm, pl in seats], self.settings["lady"])
+        want = {i: pl["want"] for i, (_, pl) in enumerate(seats) if pl is not None and pl.get("want")}
+        self.game = g = Game.deal([Seat(nm, human=pl is not None) for nm, pl in seats], self.settings["lady"],
+                                  roles=role_set(n, self.settings.get("evil")), wants=want)
         g.lang = self.lang
         for i, (_, pl) in enumerate(seats):
             if pl is not None:
                 pl["seat"] = i
         self.mind = Mind([s.role for s in g.seats])
+        self.mind.dagger = g.dagger
         by_name = {p["name"]: p for p in PERSONAS}
         deck = [v for _ in range(n) for v in rng.sample(VOICES, len(VOICES))]  # an even spread, whatever the table size
         for i in self.bots:
@@ -193,11 +211,14 @@ class Room:
             self.heard[i], self.insider[i] = 0, [0.] * n
         self.started = time.time()
         self.games_played += 1
-        roles = sorted({s.role for s in g.seats} - {"loyal"})
+        order = ("merlin", "percival", "morgana", "mordred", "assassin", "minion")
+        roles = [(r, g.dealt.count(r)) for r in order if r in g.dealt]
+        en = [(f"{k} {r.capitalize()}s" if k > 1 else r.capitalize()) for r, k in roles]
+        cn = [(f"{k}名{ROLES_ZH[r]}" if k > 1 else ROLES_ZH[r]) for r, k in roles]
         first, lady = g.seats[g.leader].name, g.seats[g.lady_holder].name if g.lady else ""
-        self.table(f"A new game begins with {', '.join(r.capitalize() for r in roles)}. {first} leads first."
+        self.table(f"A new game begins with {', '.join(en)}. {first} leads first."
                    + (f" {lady} holds the Lady of the Lake." if lady else ""),
-                   f"新的一局开始了，本局有{'、'.join(ROLES_ZH[r] for r in roles)}。{first}先当队长。"
+                   f"新的一局开始了，本局有{'、'.join(cn)}。{first}先当队长。"
                    + (f"{lady}持有湖中仙女。" if lady else ""))
         self.launch()
         self.bump(save=True)
@@ -550,8 +571,20 @@ class Room:
         if kind == "settings":
             if g and g.phase != "over":
                 raise RuleError("Finish this game first")
-            self.settings = clean_settings({"lang": self.lang, **d}, len(self.players))
+            old, evil = self.settings, self.settings.get("evil")
+            if "evil" not in d and d.get("n", old["n"]) != old["n"] and evil in (None, default_evil(old["n"])):
+                evil = None  # the usual roles for one size become the usual roles for the next
+            s = clean_settings({"lang": self.lang, "evil": evil, **d}, len(self.players))
+            if isinstance(d.get("evil"), list) and len([x for x in CHOOSABLE if x in d["evil"]]) > EVIL_SEATS[s["n"]]:
+                raise RuleError(f"Pick at most {EVIL_SEATS[s['n']]} evil roles")
+            self.settings = s
+            roles = role_set(self.settings["n"], self.settings["evil"])
+            for p in self.players:  # a pick the new set no longer has goes back to random
+                if p.get("want") and p["want"] not in roles:
+                    p["want"] = None
             return self.bump()
+        if kind == "want":
+            return self.want(token, d.get("role"))
         if g is None or me is None:
             raise RuleError("The game has not started")
         if kind == "say":
@@ -594,9 +627,9 @@ class Room:
     # ---------- what a browser gets ----------
     def view(self, token):
         me = self.seat_of(token)
-        out = dict(v=self.version, code=self.code, settings=self.settings, llm=self.llm.on,
-                   lobby=[p["name"] for p in self.players], game=None,
-                   you=next((p["name"] for p in self.players if p["token"] == token), None))
+        mine = next((p for p in self.players if p["token"] == token), {})
+        out = dict(v=self.version, code=self.code, settings=dict(self.settings, evil=self.evil), llm=self.llm.on,
+                   lobby=[p["name"] for p in self.players], game=None, you=mine.get("name"), want=mine.get("want"))
         g = self.game
         if g is None or me is None:
             return out
@@ -653,4 +686,8 @@ def clean_settings(d, joined=0):
         raise RuleError("Avalon needs 5 to 10 players")
     if joined > n:
         raise RuleError("More people have joined than that table seats")
-    return dict(n=n, lady=bool(d.get("lady", n >= 7)), lang="zh" if d.get("lang") == "zh" else "en")
+    evil = d.get("evil")
+    evil = [x for x in CHOOSABLE if x in evil] if isinstance(evil, list) else None
+    if evil is None or len(evil) > EVIL_SEATS[n]:
+        evil = default_evil(n)  # a new size that can't hold the chosen roles starts from the usual ones
+    return dict(n=n, lady=bool(d.get("lady", n >= 7)), lang="zh" if d.get("lang") == "zh" else "en", evil=evil)

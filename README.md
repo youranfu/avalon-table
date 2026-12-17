@@ -1,8 +1,13 @@
 # Avalon, with bots that bluff
 
 Play *The Resistance: Avalon* in the browser with 5 to 10 players. People take some of the seats and AI bots take the
-rest. Roles: Merlin, Percival, Morgana, Mordred, Assassin, loyal servants, and a Minion at 10 players, with an optional
-Lady of the Lake. With 5 or 6 players, Morgana or Mordred doubles as the Assassin.
+rest. Merlin and Percival are always in. Each table picks its evil roles from Morgana, Mordred and the Assassin, and
+any evil seat left over is a Minion. The usual sets are Morgana and Mordred at 5 or 6, the Assassin added from 7, and a
+Minion added at 10. When no one is the Assassin, one evil player also holds the dagger. The Lady of the Lake is optional.
+Players can pick their own role in the lobby. Only they see the pick, and if two pick the same role a coin decides. A
+banner under the quest track lists every role in play. Evil players on a quest together keep a Fail order: whoever
+holds the dagger, then by seat number. The first decides whether to Fail and the rest play Success, so evil never shows
+its numbers with a needless second Fail. The order is in each evil player's role panel.
 
 The table can run in English or Simplified Chinese. Whoever opens it picks on the home page, and the bots talk in that
 language too. Type names or seat numbers: `3`, `3号` and `1246` all work.

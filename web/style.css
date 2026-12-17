@@ -44,7 +44,9 @@ input[name=code] { text-transform: uppercase; letter-spacing: .25em; font-weight
 .segments { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--paper); }
 .segments button { border: 0; border-radius: 0; background: none; padding: 8px 4px; }
 .segments button + button { border-left: 1px solid var(--line); }
-.segments button[aria-selected=true] { background: var(--lake); color: var(--on-lake); }
+.segments button[aria-selected=true], .segments button[aria-pressed=true] { background: var(--lake); color: var(--on-lake); }
+.segments button:disabled { color: var(--dim); opacity: .55; }
+select { font: inherit; font-weight: 400; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); }
 .code { font-size: 40px; letter-spacing: .12em; font-weight: 800; }
 .qr { display: block; width: 190px; height: 190px; border-radius: 10px; background: #fff; border: 1px solid var(--line); }
 .invite { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
@@ -61,6 +63,10 @@ input[name=code] { text-transform: uppercase; letter-spacing: .25em; font-weight
 #board { padding: calc(8px + env(safe-area-inset-top)) 10px 8px; background: var(--paper); border-bottom: 1px solid var(--line); }
 #track { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .quests { display: flex; align-items: center; }
+#cast { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin: -2px 0 8px; font-size: 14px; color: var(--dim); }
+#cast b { font-weight: 700; color: var(--ink); }
+#cast .good { color: var(--lake); font-weight: 700; }
+#cast .bad { color: var(--blood); font-weight: 700; }
 .quest { width: 38px; height: 38px; border-radius: 50%; border: 2px solid var(--line); display: grid; place-items: center; font: 800 18px/1 Alegreya, serif; position: relative; background: var(--paper); }
 .quest + .quest { margin-left: 12px; }
 .quest + .quest::before { content: ""; position: absolute; right: 100%; top: 50%; width: 14px; border-top: 2px solid var(--line); }
