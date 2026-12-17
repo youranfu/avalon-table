@@ -341,3 +341,31 @@ def test_backup_voice_is_a_careful_one():
     """A failed call must not fall back to a model that misquotes the record."""
     from brain import llm
     assert {llm.BACKUP.get(m, "gpt-6") for m in [*llm.VOICES, llm.READER, llm.PLANNER]} <= set(llm.VOICES)
+
+
+def test_change_players_after_a_game():
+    """The end screen leads back to setup, where the size and the guests can change."""
+    async def go():
+        r = Room("AGIN", LLM(token=""), dict(n=6, lady=False), speed=0)
+        r.save = r.write_log = lambda: None
+        r.start()
+        with pytest.raises(RuleError):
+            r.reopen()  # not in the middle of a game
+        await asyncio.wait_for(r.task, 120)
+        ann = r.join("Ann")
+        r.act(ann, "lobby", {})
+        v = r.view(ann)
+        assert v["game"] is None and v["you"] == "Ann" and not r.chat
+        bo = r.join("Bo")
+        with pytest.raises(RuleError):
+            r.act(ann, "remove", dict(name="Ann"))
+        r.act(ann, "remove", dict(name="Bo"))
+        assert r.view(bo)["you"] is None and len(r.players) == 1
+        bo = r.join("Bo")
+        r.act(ann, "settings", dict(n=7, lady=True))
+        r.act(ann, "start", {})
+        assert r.game.n == 7 and len(r.humans) == 2 and {r.seat_of(ann), r.seat_of(bo)} == set(r.humans)
+        with pytest.raises(RuleError):
+            r.act(ann, "lobby", {})
+        r.task.cancel()
+    asyncio.run(go())

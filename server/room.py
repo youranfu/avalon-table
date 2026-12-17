@@ -128,6 +128,26 @@ class Room:
         self.bump()
         return token
 
+    def reopen(self):
+        """After a game, back to the setup page with the same people, so the size and the guests can change."""
+        if self.game and self.game.phase != "over":
+            raise RuleError("Finish this game first")
+        if self.task and not self.task.done():
+            self.task.cancel()
+        self._blank()
+        self.typing = self.flash = None
+        for p in self.players:
+            p["seat"] = None
+        self.bump()
+
+    def remove(self, token, name):
+        if self.game:
+            raise RuleError("Go back to the setup page first")
+        if any(p["name"] == name and p["token"] == token for p in self.players):
+            raise RuleError("That's you")
+        self.players = [p for p in self.players if p["name"] != name]
+        self.bump()
+
     def start(self):
         if self.game and self.game.phase != "over":
             raise RuleError("A game is already running")
@@ -466,6 +486,10 @@ class Room:
         g, me = self.game, self.seat_of(token)
         if kind == "start":
             return self.start()
+        if kind == "lobby":
+            return self.reopen()
+        if kind == "remove":
+            return self.remove(token, str(d.get("name", "")))
         if kind == "settings":
             if g and g.phase != "over":
                 raise RuleError("Finish this game first")
@@ -516,7 +540,8 @@ class Room:
     def view(self, token):
         me = self.seat_of(token)
         out = dict(v=self.version, code=self.code, settings=self.settings, llm=self.llm.on,
-                   lobby=[p["name"] for p in self.players], game=None)
+                   lobby=[p["name"] for p in self.players], game=None,
+                   you=next((p["name"] for p in self.players if p["token"] == token), None))
         g = self.game
         if g is None or me is None:
             return out

@@ -44,7 +44,8 @@ input[name=code] { text-transform: uppercase; letter-spacing: .25em; font-weight
 .invite { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
 .invite p { flex: 1 1 150px; color: var(--dim); }
 .people { list-style: none; padding: 0; border-top: 1px solid var(--line); }
-.people li { padding: 9px 0; border-bottom: 1px solid var(--line); }
+.people li { display: flex; align-items: center; justify-content: space-between; min-height: 45px; border-bottom: 1px solid var(--line); }
+.people button { font-size: 15px; padding: 6px 0 6px 14px; }
 .row { display: flex; align-items: center; gap: 10px; justify-content: space-between; margin: 14px 0; font-weight: 700; }
 .note { color: var(--dim); font-size: 16px; }
 #lobby .main { width: 100%; margin-top: 18px; }

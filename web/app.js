@@ -114,7 +114,7 @@ function drawLobby() {
     <p class="note">Table code</p><h1 class="code">${esc(S.code)}</h1>
     <div class="invite"><img class="qr" alt="QR code to join this table"><p>Scan to join, or open <b>${esc(base().replace(/^https?:\/\//, ""))}</b> and type the code.</p></div>
     <h2>At the table</h2>
-    <ul class="people">${S.lobby.map(x => `<li>${esc(x)}</li>`).join("")}</ul>
+    <ul class="people">${S.lobby.map(x => `<li>${esc(x)}${x === S.you ? " (you)" : ` <button class="plain" data-out="${esc(x)}" aria-label="Remove ${esc(x)}">Remove</button>`}</li>`).join("")}</ul>
     <p class="note">${n - joined ? `${n - joined} bot${n - joined > 1 ? "s" : ""} will fill the other seats.` : "Every seat is taken."}</p>
     <h2>Players in total</h2>
     <div class="segments" id="sizes">${[5, 6, 7, 8, 9, 10].map(k => `<button data-n="${k}" aria-selected="${k === n}" ${k < joined ? "disabled" : ""}>${k}</button>`).join("")}</div>
@@ -123,6 +123,7 @@ function drawLobby() {
     <button class="main" id="start">Deal the roles</button>
     <button class="plain" id="other">Use another device for my seat</button>`;
   qr($("#lobby .qr"), `${base()}/#j=${S.code}`);
+  $("#lobby .people").onclick = e => e.target.dataset.out && act("remove", { name: e.target.dataset.out });
   $("#sizes").onclick = e => e.target.dataset.n && act("settings", { n: +e.target.dataset.n, lady: +e.target.dataset.n >= 7 ? $("#lady").checked : $("#lady").checked && lady });
   $("#lady").onchange = e => act("settings", { n, lady: e.target.checked });
   $("#start").onclick = e => { e.target.disabled = true; act("start").then(d => { if (!d) e.target.disabled = false; }); };
@@ -284,7 +285,7 @@ function drawDock() {
     if (g.dagger === me) { text = "Good won three quests. Name Merlin and you still win."; acts = btn("shoot", pick.size ? `Name ${nm([...pick][0])}` : "Name Merlin", "main", !pick.size); }
     else if (g.evil) { text = `${nm(g.dagger)} will name Merlin. Say who you think it is.`; acts = btn("ready", ready ? "Take that back" : "I've had my say", ready ? "on" : "main"); }
     else text = "Three quests won. Now evil is trying to name Merlin.";
-  } else if (g.phase === "over") acts = btn("again", "Play again", "main");
+  } else if (g.phase === "over") acts = btn("again", "Play again", "main") + btn("setup", "Change players");
   const html = (text ? `<p>${text}</p>` : "") + hold + `<div class="acts">${acts}${more}</div>`;
   const el = $("#dock");
   if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
@@ -303,8 +304,9 @@ const DO = {
   "say-good": () => act("announce", { said: "good" }), "say-evil": () => act("announce", { said: "evil" }), "say-nothing": () => act("announce", { said: "nothing" }),
   shoot: () => act("shoot", { target: [...pick][0] }),
   again: () => act("start"),
+  setup: () => act("lobby"),
   menu: () => {
-    openDialog(`<h2>Votes so far</h2>${record()}<p style="margin-top:16px"><button id="mine">Use another device for my seat</button></p><p style="margin-top:8px"><button class="plain" id="leave">Leave this table on this device</button></p>`);
+    openDialog(`<h2>Votes so far</h2>${record()}<p style="margin-top:16px"><button id="mine">Use another device for my seat</button></p><p style="margin-top:8px"><button class="plain" id="leave">Leave and go to the home page</button></p>`);
     $("#mine").onclick = otherDevice;
     $("#leave").onclick = () => { $("#dialog").close(); leave(); };
   },
